@@ -93,7 +93,7 @@
 ### Phase 4 部署
 - [ ] ECS 部署交接包 + `debris-flow-model.service`（systemd 常驻，127.0.0.1:8790，Linux Python3.12+NumPy）
 - [ ] jar / 前端按老流程部署；冒烟：公网泥石流评估 → DS 概率返回
-- [ ] DEPLOYMENT.md 增补 Python 服务章节；HANDOFF.md 同步
+- [ ] DEPLOYMENT.md 增补 Python 服务章节；README 状态表、docs/development.md §5、CHANGELOG 同步
 
 ### Phase 5 收尾
 - [ ] 文档：docs/api.md 接口更新；灾害模块指南补泥石流新链

@@ -14,10 +14,20 @@
 | 数据管理 | 行政区和路网查询，桥隧档案及专业详情维护、道路绑定、运营状态切换、分析任务查询与删除 |
 | 数字人助手 | 大模型对话、平台知识说明及数据库只读工具查询，提供快捷问题和服务失败提示 |
 
-## 实现范围
+## 当前状态
 
-基础数据查询、桥隧维护以及分析输入和结果的持久化已接入 MySQL。行政区与路网在业务界面中只读，桥隧设施可维护；首页按设施或区域读取最近一次成功分析结果。
-重车页面已接入数据库真实路网的基础路径规划，当前统一双向、按距离最短求解，不启用车辆约束或人工禁行。沿线桥隧支持单设施评估弹窗，展示真实设施档案与车辆参数，当前结论采用随机函数，支持人工调整、保存及地图联动。模拟结果单独标记并保留历史。详细范围和实测见 [路径规划说明](docs/route-planning.md)。灾害模块已接入易损性模型，泥石流仍含待标定的简化方法；路网韧性计算仍为演示实现。数字人形象由 CSS 绘制，对话以文本交互为主。
+> 截至 2026-12-06。演示/简化实现不得作为方法基准，详见 [开发约定 §5](docs/development.md)。
+
+| 模块 | 状态 | 说明 |
+| --- | --- | --- |
+| 首页大屏 / 地图 / 数据管理 | 可用 | 首页区县韧性指标来自韧性模块，同为演示值 |
+| 灾害风险评估 | 已实现 | 地震较完整（易损性模型 + DS0–DS4）；泥石流为待标定简化模型，专业模型集成中。见 [disaster.md](docs/modules/disaster.md)、[debris-flow.md](docs/modules/debris-flow.md) |
+| 重车通行 | 部分实现 | 路径规划为真实 Dijkstra（`POST /api/heavy/plan`，只读不落任务）；单设施通行结论为随机模拟 + 人工改判。见 [heavy-route.md](docs/modules/heavy-route.md) |
+| 路网韧性 | 演示 | 硬编码常量，未接研究方法。见 [resilience.md](docs/modules/resilience.md) |
+| 数字人助手 | 可用 | 智谱 `glm-4-flash-250414`（2026-11-20 起） |
+| 登录鉴权 / 异步任务 / 成果导出 / Python 协同 | 未实现 | 合同待办 |
+
+基础数据查询、桥隧维护以及分析输入和结果的持久化已接入 MySQL。行政区与路网在业务界面中只读，桥隧设施可维护；首页按设施或区域读取最近一次成功分析结果。数字人形象由 CSS 绘制，对话以文本交互为主。
 
 ## 技术栈
 
@@ -47,13 +57,14 @@
 
 ## 数据组织
 
-数据库统一使用 `transport_platform`，包含 9 张表：
+数据库统一使用 `transport_platform`，包含 10 张表：
 
 | 数据域 | 表 |
 | --- | --- |
 | 行政区 | `region` |
 | 路网 | `road_node`、`road_edge` |
 | 桥隧设施 | `transport_asset`、`bridge_detail`、`tunnel_detail`、`asset_road_relation` |
+| 易损性模型 | `fragility_model` |
 | 分析历史 | `analysis_task`、`analysis_result` |
 
 路网节点与边使用平台内部稳定 ID。一个桥隧可绑定多条道路边，每条道路边只允许绑定一个设施。分析任务保存输入快照，结果表保存汇总及设施或区域级结果，避免覆盖基础路网或丢失历史。完整定义见 [数据库说明](docs/database.md) 和 [schema.sql](database/schema.sql)。
@@ -106,13 +117,13 @@ mvn spring-boot:run
 
 ### 数字人助手
 
-当前生效配置为 Kimi（`kimi-k2.6`，服务商 Moonshot）；`application.yml` 中另保留智谱 GLM 的注释块，切换服务商时必须同时改 `api-key` / `provider` / `base-url` / `model`，两家密钥不通用，只改模型名会报 404 或鉴权失败。
+当前生效配置为智谱 GLM（`glm-4-flash-250414`，2026-11-20 起；原 Kimi 因欠费停服）；`application.yml` 中另保留 Kimi/Moonshot 的注释块，切换服务商时必须同时改 `api-key` / `provider` / `base-url` / `model`，两家密钥不通用，只改模型名会报 404 或鉴权失败。
 支持通过服务商联网搜索配置及五个预定义数据库只读工具获取信息。系统上下文由助手人设、平台知识库、实时数据摘要、最近 10 条历史消息和当前问题组成；最多执行 4 轮工具循环，回答采用非流式返回。
 
-**模型 ID 会随服务商迭代下线**（kimi-k2 系列已于 2026-05-25 停用，调用即返回 404 `resource_not_found_error`）。可用模型以账号实际权限为准：
+**模型 ID 会随服务商迭代下线**（如 kimi-k2 系列已于 2026-05-25 停用，调用即返回 404）。可用模型以账号实际权限为准：
 
 ```powershell
-curl -H "Authorization: Bearer $env:PLANT_LLM_API_KEY" https://api.moonshot.cn/v1/models
+Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:PLANT_LLM_API_KEY" } https://open.bigmodel.cn/api/paas/v4/models
 ```
 
 Kimi k2.6 / k2.7 只接受 `temperature=1`；未显式配置 `PLANT_LLM_TEMPERATURE` 时，后端按 provider 自动取值（moonshot=1，zhipu=0.7）。
@@ -123,9 +134,9 @@ Kimi k2.6 / k2.7 只接受 `temperature=1`；未显式配置 `PLANT_LLM_TEMPERAT
 
 ```dotenv
 PLANT_LLM_API_KEY=实际密钥
-PLANT_LLM_PROVIDER=moonshot
-PLANT_LLM_BASE_URL=https://api.moonshot.cn/v1
-PLANT_LLM_MODEL=kimi-k2.6
+PLANT_LLM_PROVIDER=zhipu
+PLANT_LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+PLANT_LLM_MODEL=glm-4-flash-250414
 PLANT_LLM_WEB_SEARCH=true
 ```
 
@@ -151,15 +162,39 @@ src/                  Vue 页面、组件、状态、接口与样式
 backend/              Spring Boot 服务、配置和助手知识库
 database/             数据库结构、维护与校验 SQL
 tools/data-export/    可选路网离线导出工具
-docs/                 架构、接口、数据模型与阶段记录
+docs/                 架构、开发约定、接口、数据模型
+  modules/            各模块现状实现说明
+  history/            历史阶段文档（只读快照）
 DEPLOYMENT.md         云服务器部署与运维说明
+CHANGELOG.md          阶段里程碑与变更记录
+模块开发/             外部方法包（算法权威来源，不入库）
 ```
+
+代码仓库：GitHub `cit500/transport_platform`（主分支 `main`）。
 
 ## 文档索引
 
+**入门与约定**
 - [系统架构](docs/architecture.md)
-- [REST API 与助手接口](docs/api.md)
-- [数据库说明](docs/database.md)
-- [本地路网数据模型](docs/road-network-data-model.md)
+- [开发约定](docs/development.md)（改代码前必读：目录职责、地图组件、已知简化、Git 与发布）
 - [部署与运维](DEPLOYMENT.md)
-- [2026-10-16 阶段版本记录](docs/releases/2026-10-16.md)
+- [变更记录](CHANGELOG.md)
+
+**接口与数据**
+- [REST API 与助手接口](docs/api.md)
+- [数据库说明](docs/database.md) · [database/README](database/README.md)
+- [本地路网数据模型](docs/road-network-data-model.md)
+- [路网导出工具](tools/data-export/README.md)
+
+**模块现状**
+- [灾害风险评估](docs/modules/disaster.md)（改灾害必读）
+- [泥石流专业模型集成方案](docs/modules/debris-flow.md)（进行中）
+- [重车通行 / 路径规划](docs/modules/heavy-route.md)
+- [路网韧性（演示）](docs/modules/resilience.md)
+
+**历史阶段**（只读快照，可能与现状不符）
+- [2026-10-16 云端部署阶段](docs/history/2026-10-16_云端部署阶段.md)
+- [2026-11-02 项目进度梳理](docs/history/2026-11-02_项目进度梳理.md)
+- [2026-11-05 交接包说明](docs/history/2026-11-05_交接包说明.md)
+- [2026-11-11 路径规划实施方案（草案）](docs/history/2026-11-11_路径规划实施方案.md)
+- [2026-11-12 重车界面与判定设计（草案）](docs/history/2026-11-12_重车界面与判定设计.md)

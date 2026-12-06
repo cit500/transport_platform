@@ -33,7 +33,7 @@
 | 后端框架 | Spring Boot | 3.2.5 |
 | 运行时 | Java（OpenJDK） | 17 |
 | 数据库 | MySQL | 8.0.46 |
-| AI 助手 | Moonshot Kimi（kimi-k2.6） | — |
+| AI 助手 | 智谱 GLM（glm-4-flash-250414，2026-11-20 起；原 Kimi k2.6） | — |
 | Web 服务器 | Nginx | 1.24.0 |
 
 ---
@@ -406,11 +406,11 @@ sudo chmod -R 755 /var/www/plant
 |----|------|----------|------|
 | 地图配置 | `.env.development` | `.env.production`（同值已写入构建产物） | 仓库外文件 |
 | 数据库凭据 | `application.yml` 默认 `root/root` | `plant` 用户，密码在 unit 内 | `/etc/systemd/system/plant-backend.service` |
-| 大模型 | moonshot `kimi-k2.6`（yml 默认） | **moonshot `kimi-k2.6`**（systemd 覆盖，2026-10-29 已与本地统一） | 同上 |
+| 大模型 | zhipu `glm-4-flash-250414`（yml 默认 + `.env.llm.local`） | **zhipu `glm-4-flash-250414`**（systemd 覆盖，2026-11-20 起与本地统一） | 同上 |
 | 数据库数据 | 本地测试数据 | 业务数据（12 条资产、7 条任务），**不可被本地种子覆盖** | MySQL `transport_platform` |
 | 离线瓦片 | 本地 Bigemap 服务 | `/opt/bm-server/tilesets`（6–12 级） | Docker bind mount |
 
-**改动大模型服务商时**：`provider` / `base-url` / `model` / `temperature` 与 API Key 必须同时改，两家密钥不通用。2026-10-29 起服务器已与本地统一为 Moonshot `kimi-k2.6`；修改 systemd 环境变量后需 `daemon-reload && restart`，否则跑的还是内存中的旧配置。
+**改动大模型服务商时**：`provider` / `base-url` / `model` / `temperature` 与 API Key 必须同时改，两家密钥不通用。2026-11-20 起服务器与本地统一为智谱 `glm-4-flash-250414`（此前 10-29 ~ 11-20 为 Moonshot `kimi-k2.6`）；修改 systemd 环境变量后需 `daemon-reload && restart`，否则跑的还是内存中的旧配置。
 
 ---
 
