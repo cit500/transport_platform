@@ -41,7 +41,7 @@ public class AssistantToolService {
         regions.set("parameters", parameters());
         tools.add(regions);
 
-        ObjectNode heavy = function("heavy_pass_results", "查询每处桥隧最近一次重车通行评估结论（可通行/条件通行/禁止通行及原因）。");
+        ObjectNode heavy = function("heavy_pass_results", "查询基于平台基准重车的各在役桥隧实时通行判定结论（可通行/条件通行/禁止通行/待核查及原因）。");
         heavy.set("parameters", parameters());
         tools.add(heavy);
 

@@ -46,3 +46,12 @@ app:
     # Kimi k2.6 / k2.7 只接受 temperature=1，填 0.7 会报 invalid_request_error。
     # temperature: ${PLANT_LLM_TEMPERATURE:}
     # max-tokens: ${PLANT_LLM_MAX_TOKENS:4096}
+  heavy:
+    baseline-vehicle:
+      profile-name: ${PLANT_HEAVY_BASELINE_NAME:基准重车（100t）}
+      gross-weight-ton: ${PLANT_HEAVY_BASELINE_WEIGHT_TON:100}
+      axle-count: ${PLANT_HEAVY_BASELINE_AXLE_COUNT:6}
+      vehicle-length-m: ${PLANT_HEAVY_BASELINE_LENGTH_M:18}
+      vehicle-width-m: ${PLANT_HEAVY_BASELINE_WIDTH_M:3.2}
+      vehicle-height-m: ${PLANT_HEAVY_BASELINE_HEIGHT_M:4.5}
+      planned-speed-kmh: ${PLANT_HEAVY_BASELINE_SPEED_KMH:30}

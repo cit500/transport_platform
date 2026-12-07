@@ -416,7 +416,7 @@ button { color: inherit; }
 /* 条件通行状态颜色（黄色） */
 .result-condition { color: #f0ca50; }
 /* 禁止通行状态颜色（红色） */
-.result-deny { color: var(--v2-red); }
+.result-blocked, .result-deny { color: var(--v2-red); }
 .result-pending { color: #7894aa; }
 
 /* ==================== 区域风险概况面板 ==================== */

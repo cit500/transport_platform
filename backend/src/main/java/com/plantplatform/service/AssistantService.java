@@ -184,7 +184,7 @@ public class AssistantService {
                 你可以通过 function calling 调用以下平台数据库只读查询工具获取实时业务数据：
                 - list_assets：桥隧设施清单（名称/类型/状态/绑定道路/行政区）
                 - region_resilience：各区县与重庆市总体的最新韧性指标
-                - heavy_pass_results：每处桥隧最近一次重车通行结论
+                - heavy_pass_results：基于基准重车的各在役桥隧实时通行判定结论
                 - damage_results：每处桥隧最近一次灾害受损结果
                 - analysis_tasks：历史分析任务记录
                 回答涉及具体平台数据（某设施、某区县、统计数字）时，优先调用工具核实后再回答，不要凭记忆编造。\n

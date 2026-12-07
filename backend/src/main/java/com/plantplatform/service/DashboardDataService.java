@@ -1,21 +1,37 @@
 package com.plantplatform.service;
 
+import com.plantplatform.config.HeavyBaselineProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 首页只发布已经落库的分析结果；基础表保持稳定，专业结果保留任务历史。 */
+/** 首页业务数据发布：灾害/韧性读取最新落库结果，重车按服务端基准重车实时规则计算。 */
 @Service
 public class DashboardDataService {
     private final JdbcTemplate jdbc;
+    private final HeavyRuleEvaluator evaluator;
+    private final HeavyBaselineProperties baseline;
 
-    public DashboardDataService(@Qualifier("platformJdbcTemplate") JdbcTemplate jdbc){this.jdbc=jdbc;}
+    public DashboardDataService(JdbcTemplate jdbc) {
+        this(jdbc, new HeavyRuleEvaluator(), new HeavyBaselineProperties());
+    }
+
+    @Autowired
+    public DashboardDataService(@Qualifier("platformJdbcTemplate") JdbcTemplate jdbc,
+                                HeavyRuleEvaluator evaluator,
+                                HeavyBaselineProperties baseline) {
+        this.jdbc = jdbc;
+        this.evaluator = evaluator;
+        this.baseline = baseline;
+    }
 
     public Map<String,Object> bootstrap(){
         Map<String,Object> response=new LinkedHashMap<>();
@@ -33,26 +49,13 @@ public class DashboardDataService {
         response.put("assistantQuestions",List.of(
             Map.of("questionCode","platform","answerText","平台统一管理路网、桥隧，以及重车通行、灾害影响和区域韧性分析结果。"),
             Map.of("questionCode","map","answerText","地图可切换韧性指数、路网连通度和灾害恢复能力，颜色由红到黄再到绿表示数值由低到高。"),
-            Map.of("questionCode","heavy","answerText","左侧按每处桥隧最近一次成功评估展示通行结论；新任务只更新本次涉及的设施。")
+            Map.of("questionCode","heavy","answerText","左侧按平台预设基准重车（100t/6轴），依据各在役桥隧的限载与净空参数实时判定可通行/条件通行/禁止通行/待核查。")
         ));
         return response;
     }
 
     public Map<String,Object> latestHeavyVehicle(){
-        List<Map<String,Object>> rows=jdbc.queryForList("""
-            SELECT COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.profileName')),''),'最近一次重车任务') profileName,
-                   COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.grossWeightTon')) AS DECIMAL(10,1)),100) grossWeightTon,
-                   COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.vehicleLengthM')) AS DECIMAL(10,1)),18) vehicleLengthM,
-                   COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.vehicleWidthM')) AS DECIMAL(10,1)),3.2) vehicleWidthM,
-                   COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.vehicleHeightM')) AS DECIMAL(10,1)),4.5) vehicleHeightM,
-                   COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.axleCount')) AS UNSIGNED),6) axleCount
-            FROM analysis_task t
-            WHERE t.task_type='HEAVY' AND t.status='SUCCESS'
-              AND EXISTS (SELECT 1 FROM analysis_result r WHERE r.task_id=t.id AND r.result_scope='ASSET' AND r.target_type='HEAVY_PASS')
-            ORDER BY COALESCE(t.completed_at,t.created_at) DESC,t.id DESC LIMIT 1
-            """);
-        return rows.isEmpty()?Map.of("profileName","暂无重车评估","grossWeightTon",100,
-            "vehicleLengthM",18,"vehicleWidthM",3.2,"vehicleHeightM",4.5,"axleCount",6):rows.get(0);
+        return baseline.toMap();
     }
 
     public Map<String,Object> overview(){
@@ -60,47 +63,60 @@ public class DashboardDataService {
             SELECT (SELECT COUNT(*) FROM region) regionCount,
                    (SELECT COUNT(*) FROM road_edge) roadCount,
                    (SELECT ROUND(COALESCE(SUM(length_m),0)/1000,2) FROM road_edge) roadLengthKm,
-                   (SELECT COUNT(*) FROM transport_asset WHERE asset_type='BRIDGE') bridgeCount,
-                   (SELECT COUNT(*) FROM transport_asset WHERE asset_type='TUNNEL') tunnelCount
+                   (SELECT COUNT(*) FROM transport_asset WHERE asset_type='BRIDGE' AND service_status<>'CLOSED') bridgeCount,
+                   (SELECT COUNT(*) FROM transport_asset WHERE asset_type='TUNNEL' AND service_status<>'CLOSED') tunnelCount
             """);
     }
 
     public List<Map<String,Object>> heavyResults(){
-        return jdbc.queryForList("""
-            WITH ranked AS (
-              SELECT ar.target_key,ar.status_code,ar.score,ar.result_json,t.id task_id,
-                     COALESCE(t.completed_at,t.created_at) evaluated_at,
-                     ROW_NUMBER() OVER (PARTITION BY ar.target_key
-                       ORDER BY COALESCE(t.completed_at,t.created_at) DESC,t.id DESC,ar.id DESC) rn
-              FROM analysis_result ar JOIN analysis_task t ON t.id=ar.task_id
-              WHERE ar.result_scope='ASSET' AND ar.target_type='HEAVY_PASS'
-                AND t.task_type='HEAVY' AND t.status='SUCCESS'
-            )
-            SELECT a.id assetId,a.asset_name assetName,a.asset_type assetType,
-                   ar.status_code passabilityStatus,
-                   JSON_UNQUOTE(JSON_EXTRACT(ar.result_json,'$.restrictionReason')) restrictionReason,
-                   ar.score,ar.task_id taskId,ar.evaluated_at evaluatedAt
+        Map<String, Object> vehicle = baseline.toMap();
+        String now = Instant.now().toString();
+        List<Map<String,Object>> assets = jdbc.queryForList("""
+            SELECT a.id assetId,a.asset_name assetName,a.asset_type assetType,a.service_status serviceStatus,
+                   b.design_load_ton bridgeDesignLoadTon,b.deck_width_m bridgeDeckWidthM,
+                   t.vertical_clearance_m tunnelVerticalClearanceM,t.horizontal_clearance_m tunnelHorizontalClearanceM
             FROM transport_asset a
-            LEFT JOIN ranked ar ON ar.rn=1 AND ar.target_key=CAST(a.id AS CHAR) COLLATE utf8mb4_unicode_ci
+            LEFT JOIN bridge_detail b ON b.asset_id=a.id
+            LEFT JOIN tunnel_detail t ON t.asset_id=a.id
+            WHERE a.service_status<>'CLOSED'
             ORDER BY a.asset_type,a.asset_code
             """);
+        List<Map<String,Object>> rows = new ArrayList<>();
+        for (Map<String,Object> asset : assets) {
+            HeavyRuleEvaluator.RuleOutcome outcome = evaluator.evaluate(asset, vehicle);
+            Map<String,Object> row = new LinkedHashMap<>();
+            row.put("assetId", asset.get("assetId"));
+            row.put("assetName", asset.get("assetName"));
+            row.put("assetType", asset.get("assetType"));
+            row.put("passabilityStatus", outcome.status());
+            row.put("restrictionReason", outcome.reason());
+            row.put("recommendedAction", outcome.action());
+            row.put("score", outcome.score());
+            row.put("method", HeavyRuleEvaluator.METHOD);
+            row.put("evaluatedAt", now);
+            rows.add(row);
+        }
+        return rows;
     }
 
     private List<Map<String,Object>> passSummary(List<Map<String,Object>> heavy){
         Map<String,int[]> counts=new LinkedHashMap<>();
         for(Map<String,Object> row:heavy){
-            int[] values=counts.computeIfAbsent(String.valueOf(row.get("assetType")),key->new int[5]);
+            int[] values=counts.computeIfAbsent(String.valueOf(row.get("assetType")),key->new int[6]);
             values[0]++;
             String status=(String)row.get("passabilityStatus");
-            if(status==null)continue;
+            if(status==null || "PENDING_DATA".equals(status)){
+                values[5]++;
+                continue;
+            }
             values[1]++;
-            switch(status){case "PASS" -> values[2]++;case "CONDITIONAL" -> values[3]++;case "DENY" -> values[4]++;default -> {}}
+            switch(status){case "PASS" -> values[2]++;case "CONDITIONAL" -> values[3]++;case "BLOCKED" -> values[4]++;default -> {}}
         }
         List<Map<String,Object>> summary=new ArrayList<>();
         for(Map.Entry<String,int[]> entry:counts.entrySet()){
             int[] c=entry.getValue();Map<String,Object> row=new LinkedHashMap<>();
             row.put("assetType",entry.getKey());row.put("totalCount",c[0]);row.put("assessedCount",c[1]);
-            row.put("passCount",c[2]);row.put("conditionalCount",c[3]);row.put("denyCount",c[4]);
+            row.put("passCount",c[2]);row.put("conditionalCount",c[3]);row.put("blockedCount",c[4]);row.put("pendingCount",c[5]);
             row.put("strictPassRate",c[1]==0?null:BigDecimal.valueOf(100L*c[2]).divide(BigDecimal.valueOf(c[1]),1,java.math.RoundingMode.HALF_UP));
             summary.add(row);
         }
@@ -135,6 +151,7 @@ public class DashboardDataService {
                    ar.task_id taskId,ar.evaluated_at evaluatedAt
             FROM transport_asset a
             LEFT JOIN ranked ar ON ar.rn=1 AND ar.target_key=CAST(a.id AS CHAR) COLLATE utf8mb4_unicode_ci
+            WHERE a.service_status<>'CLOSED'
             ORDER BY a.asset_type,a.asset_code
             """);
     }
