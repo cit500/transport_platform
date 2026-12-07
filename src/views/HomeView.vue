@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
 import PlatformHeader from '../components/PlatformHeader.vue';
 import TransportMap from '../components/TransportMap.vue';
+import MapAssetCard from '../components/MapAssetCard.vue';
 import EChart from '../components/EChart.vue';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
 import { api } from '../services/api.js';
@@ -15,6 +16,7 @@ const router = useRouter();
 const { dashboard, mapData } = storeToRefs(platform);
 const indicator = ref(null);
 const selectedRegion = ref(null);
+const selectedAssetId = ref(null);
 const mapRef = ref();
 const layerPanelOpen = ref(false);
 const visibleLayers = reactive({ regions: true, roads: false, assets: false });
@@ -92,11 +94,44 @@ async function ask(code, text) {
         pending.text = assistantAnswers.value[code] || `大模型服务暂不可用（${e.message}），请稍后重试。`;
     } finally { assistantBusy.value = false; scrollChatToBottom(); }
 }
+const mapAssets = computed(() => {
+    const heavyById = new Map((dashboard.value.heavyResults || []).map((item) => [Number(item.assetId), item]));
+    return (mapData.value.assets?.features || []).map((f) => {
+        const id = Number(f.properties?.id);
+        const heavy = heavyById.get(id);
+        return {
+            ...f.properties,
+            id,
+            longitude: f.geometry?.coordinates?.[0],
+            latitude: f.geometry?.coordinates?.[1],
+            status: heavy?.passabilityStatus || 'PENDING_DATA'
+        };
+    });
+});
+const selectedMapAsset = computed(() => {
+    if (baseLayer.value === 'administrative' || !visibleLayers.assets || selectedAssetId.value == null) return null;
+    const id = Number(selectedAssetId.value);
+    const asset = mapAssets.value.find((item) => Number(item.id) === id);
+    if (!asset) return null;
+    const heavy = (dashboard.value.heavyResults || []).find((item) => Number(item.assetId) === id);
+    const damage = (dashboard.value.damageResults || []).find((item) => Number(item.assetId) === id);
+    return {
+        ...asset,
+        status: heavy?.passabilityStatus || asset.status || 'PENDING_DATA',
+        restrictionReason: heavy?.restrictionReason || '暂无评估结果',
+        damageLevel: damage?.damageLevel || '暂无'
+    };
+});
+function onAssetClick(asset) {
+    const id = Number(asset?.id ?? asset?.assetId);
+    if (Number.isFinite(id)) selectedAssetId.value = id;
+}
 function findRegion(){const name=search.value.trim();if(!name)return;const found=(dashboard.value.regions||[]).find(x=>x.regionName?.includes(name));if(found){setBaseLayer('administrative');selectedRegion.value=found;mapRef.value?.selectRegion(found.regionName);}else ui.toast('未找到匹配行政区');}
 function showOverall(){selectedRegion.value=null;mapRef.value?.selectRegion(null);}
 function setLayer(name, checked) {
     if (baseLayer.value === 'administrative' || !['roads', 'assets'].includes(name)) return;
     visibleLayers[name] = checked;
+    if (name === 'assets' && !checked) selectedAssetId.value = null;
     mapRef.value?.toggleLayer(name, checked);
 }
 function setBaseLayer(name) {
@@ -107,6 +142,7 @@ function setBaseLayer(name) {
     mapRef.value?.setBase(name);
     mapRef.value?.toggleLayer('regions', administrative);
     if (administrative) {
+        selectedAssetId.value = null;
         for (const layer of ['roads', 'assets']) {
             visibleLayers[layer] = false;
             mapRef.value?.toggleLayer(layer, false);
@@ -126,14 +162,15 @@ onMounted(async()=>{try{await Promise.all([platform.loadDashboard(),platform.loa
     <article class="overview-metric overview-primary"><span>行政区数</span><strong>{{ format(dashboard.overview.regionCount) }}</strong><small>个</small><i class="metric-map-icon"></i></article>
     <article class="overview-metric"><span>道路总数</span><strong>{{ format(dashboard.overview.roadCount) }}</strong><small>条</small></article><article class="overview-metric"><span>道路总里程</span><strong>{{ format(dashboard.overview.roadLengthKm,1) }}</strong><small>km</small></article><article class="overview-metric"><span>桥梁总数</span><strong>{{ format(dashboard.overview.bridgeCount) }}</strong><small>座</small></article><article class="overview-metric"><span>隧道总数</span><strong>{{ format(dashboard.overview.tunnelCount) }}</strong><small>座</small></article>
   </div></section>
-  <section class="tech-panel heavy-panel"><h2 class="tech-panel-title">重车通行概况</h2><span class="demo-badge">基准重车实时判定</span><div class="vehicle-summary"><div class="vehicle-icon">▰</div><div><strong>{{ dashboard.defaultVehicle.profileName||'基准重车（100t）' }}</strong><p>{{ dashboard.defaultVehicle.grossWeightTon||'--' }}t · {{ dashboard.defaultVehicle.axleCount||'--' }}轴 · {{ dashboard.defaultVehicle.vehicleLengthM||'--' }} × {{ dashboard.defaultVehicle.vehicleWidthM||'--' }} × {{ dashboard.defaultVehicle.vehicleHeightM||'--' }}m</p></div><button class="tiny-action" @click="router.push({name:'admin-data'})">参数</button></div>
+  <section class="tech-panel heavy-panel"><h2 class="tech-panel-title">重车通行概况</h2><span class="demo-badge">基准重车实时判定</span><div class="vehicle-summary"><div class="vehicle-icon">▰</div><div><strong>{{ dashboard.defaultVehicle.profileName||'基准重车（40t）' }}</strong><p>{{ dashboard.defaultVehicle.grossWeightTon||'--' }}t · {{ dashboard.defaultVehicle.axleCount||'--' }}轴 · {{ dashboard.defaultVehicle.vehicleLengthM||'--' }} × {{ dashboard.defaultVehicle.vehicleWidthM||'--' }} × {{ dashboard.defaultVehicle.vehicleHeightM||'--' }}m</p></div><button class="tiny-action" @click="router.push({name:'admin-data'})">参数</button></div>
   <div class="pass-rate-row"><EChart class="pass-gauge" :option="gaugeOption(dashboard.passSummary?.find(x=>x.assetType==='BRIDGE')?.strictPassRate,'桥梁通行率')"/><EChart class="pass-gauge" :option="gaugeOption(dashboard.passSummary?.find(x=>x.assetType==='TUNNEL')?.strictPassRate,'隧道通行率')"/></div>
   <div class="mini-section-heading"><span>桥隧通行结果</span><span>已判定 {{ dashboard.heavyResults.filter(x=>x.passabilityStatus && x.passabilityStatus!=='PENDING_DATA').length }} / {{ dashboard.heavyResults.length }}</span></div>
   <div class="result-scroll scroll-region"><div v-for="item in dashboard.heavyResults" :key="item.assetId" class="result-row" :title="item.recommendedAction || item.restrictionReason || '暂无评估结果'"><div class="result-name"><strong>{{ item.assetName }}</strong><small>{{ item.restrictionReason||'暂无评估结果' }}</small></div><span class="result-type">{{ assetTypeLabel(item.assetType) }}</span><span class="result-badge" :class="item.passabilityStatus==='PASS'?'result-pass':item.passabilityStatus==='CONDITIONAL'?'result-condition':item.passabilityStatus==='BLOCKED'?'result-blocked':'result-pending'">{{ passabilityLabel(item.passabilityStatus) }}</span></div><p v-if="!dashboard.heavyResults?.length" class="empty-tip">暂无在役桥隧设施</p></div></section>
 </aside>
 <section class="dashboard-center-column">
   <section class="map-panel" :class="{'is-administrative':baseLayer==='administrative'}">
-    <TransportMap ref="mapRef" class-name="overview-map" :class="{'is-administrative':baseLayer==='administrative'}" :regions="mapData.regions" :region-details="dashboard.regions" :region-indicator="indicator" :roads="mapData.roads" :assets="mapData.assets?.features?.map(f=>({...f.properties,longitude:f.geometry?.coordinates?.[0],latitude:f.geometry?.coordinates?.[1]}))||[]" :default-layer-visibility="visibleLayers" default-base="administrative" :decorated-regions="true" :show-region-labels="baseLayer==='administrative'" @region-click="selectedRegion=$event.details"/>
+    <TransportMap ref="mapRef" class-name="overview-map" :class="{'is-administrative':baseLayer==='administrative'}" :regions="mapData.regions" :region-details="dashboard.regions" :region-indicator="indicator" :roads="mapData.roads" :assets="mapAssets" :selected-asset-id="selectedAssetId" :default-layer-visibility="visibleLayers" default-base="administrative" :decorated-regions="true" :show-region-labels="baseLayer==='administrative'" @region-click="selectedRegion=$event.details" @asset-click="onAssetClick" @map-click="selectedAssetId=null"/>
+    <MapAssetCard v-if="selectedMapAsset" :asset="selectedMapAsset" :status="selectedMapAsset.status" :reason="selectedMapAsset.restrictionReason" :damage-level="selectedMapAsset.damageLevel" :readonly="true" @close="selectedAssetId=null" />
     <div class="map-grid-overlay" :class="{'is-district-grid':baseLayer==='administrative'}"></div>
     <div v-if="baseLayer==='administrative'" class="indicator-switcher" aria-label="行政区指标">
       <button v-for="item in indicatorOptions" :key="item[0]" class="indicator-button" :class="{'is-active':indicator===item[0]}" :aria-pressed="indicator===item[0]" @click="toggleIndicator(item[0])">{{ item[1] }}</button>

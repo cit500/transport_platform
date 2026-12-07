@@ -295,6 +295,32 @@
     color: #84a8be;
 }
 
+.map-asset-card-reason {
+    margin: 7px 0 0;
+    color: #b4d2e2;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.map-asset-card-damage {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed #1f445d;
+    font-size: 11px;
+}
+
+.map-asset-card-damage span {
+    color: #789db3;
+}
+
+.map-asset-card-damage strong {
+    color: #d7eef8;
+    font-weight: 500;
+}
+
 .map-asset-card-actions {
     display: flex;
     gap: 8px;

@@ -96,9 +96,9 @@ public class HeavyRuleEvaluator {
                             vehicleWidth, vehicleHeight, horizontal, vertical),
                     "禁止通行，请选择绕行路线。", 24, metrics);
         }
-        if (heightRatio >= TUNNEL_CLEARANCE_WARN_RATIO || widthRatio >= TUNNEL_CLEARANCE_WARN_RATIO) {
+        if (heightRatio > TUNNEL_CLEARANCE_WARN_RATIO + 1e-9 || widthRatio > TUNNEL_CLEARANCE_WARN_RATIO + 1e-9) {
             return new RuleOutcome("CONDITIONAL",
-                    String.format("车辆外廓接近隧道净空阈值（高占比 %.0f%%、宽占比 %.0f%%，≥90%%）。",
+                    String.format("车辆外廓接近隧道净空阈值（高占比 %.0f%%、宽占比 %.0f%%，>90%%）。",
                             heightRatio * 100, widthRatio * 100),
                     "建议低速谨慎通行并加强现场引导。", 62, metrics);
         }

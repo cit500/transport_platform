@@ -1,9 +1,17 @@
 import { computed, ref } from 'vue';
 
 const STORAGE_KEY = 'plant.heavy.vehicle-profiles.v1';
-const DEFAULT_PROFILE = { id:'default', profileName:'默认100吨重型运输车', grossWeightTon:100,
+const LEGACY_DEFAULT = { id:'default', profileName:'默认100吨重型运输车', grossWeightTon:100,
+    vehicleLengthM:18, vehicleWidthM:3.2, vehicleHeightM:4.5, axleCount:6, plannedSpeedKmh:30 };
+const DEFAULT_PROFILE = { id:'default', profileName:'默认40吨重型运输车', grossWeightTon:40,
     vehicleLengthM:18, vehicleWidthM:3.2, vehicleHeightM:4.5, axleCount:6, plannedSpeedKmh:30 };
 const NUMBERS = ['grossWeightTon','vehicleLengthM','vehicleWidthM','vehicleHeightM','axleCount','plannedSpeedKmh'];
+
+function isUntouchedLegacyDefault(profile) {
+    return profile.id === LEGACY_DEFAULT.id
+        && profile.profileName === LEGACY_DEFAULT.profileName
+        && NUMBERS.every((key) => profile[key] === LEGACY_DEFAULT[key]);
+}
 
 export function validateVehicleProfile(profile) {
     const name = String(profile.profileName || '').trim();
@@ -27,10 +35,20 @@ export function useVehicleProfiles() {
             const saved = JSON.parse(raw);
             if (!Array.isArray(saved) || !saved.length || saved.length > 100) throw new Error();
             const ids = new Set();
+            let migrated = false;
             const parsed = saved.map(profile => {
                 if (typeof profile.id !== 'string' || !profile.id || ids.has(profile.id)) throw new Error();
-                ids.add(profile.id); return validateVehicleProfile(profile);
+                ids.add(profile.id);
+                const clean = validateVehicleProfile(profile);
+                if (isUntouchedLegacyDefault(clean)) {
+                    migrated = true;
+                    return { ...DEFAULT_PROFILE };
+                }
+                return clean;
             });
+            if (migrated) {
+                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed)); } catch {}
+            }
             profiles.value = parsed; selectedId.value = parsed[0].id;
         }
     } catch { error.value = '本机方案无法读取，已使用默认参数'; }

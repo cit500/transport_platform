@@ -22,8 +22,8 @@ class DashboardDataServiceTest {
                 "bridgeCount", 3L, "tunnelCount", 2L
         ));
         when(jdbc.queryForList(contains("FROM transport_asset a"))).thenReturn(List.of(
-                Map.of("assetId", 2L, "assetName", "桥A", "assetType", "BRIDGE", "serviceStatus", "IN_SERVICE", "bridgeDesignLoadTon", 120.0, "bridgeDeckWidthM", 20.0),
-                Map.of("assetId", 3L, "assetName", "桥B", "assetType", "BRIDGE", "serviceStatus", "IN_SERVICE", "bridgeDesignLoadTon", 55.0, "bridgeDeckWidthM", 19.5),
+                Map.of("assetId", 2L, "assetName", "桥A", "assetType", "BRIDGE", "serviceStatus", "IN_SERVICE", "bridgeDesignLoadTon", 60.0, "bridgeDeckWidthM", 20.0),
+                Map.of("assetId", 3L, "assetName", "桥B", "assetType", "BRIDGE", "serviceStatus", "IN_SERVICE", "bridgeDesignLoadTon", 35.0, "bridgeDeckWidthM", 19.5),
                 new java.util.HashMap<>(Map.of("assetId", 10L, "assetName", "桥C", "assetType", "BRIDGE", "serviceStatus", "IN_SERVICE"))
         ));
         when(jdbc.queryForList(contains("FROM region r"))).thenReturn(List.of());
@@ -33,6 +33,11 @@ class DashboardDataServiceTest {
         HeavyBaselineProperties props = new HeavyBaselineProperties();
         DashboardDataService service = new DashboardDataService(jdbc, new HeavyRuleEvaluator(), props);
         Map<String, Object> bootstrap = service.bootstrap();
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> defaultVehicle = (Map<String, Object>) bootstrap.get("defaultVehicle");
+        assertEquals(40.0, ((Number) defaultVehicle.get("grossWeightTon")).doubleValue());
+        assertTrue(String.valueOf(defaultVehicle.get("profileName")).contains("40t"));
 
         List<Map<String, Object>> heavy = (List<Map<String, Object>>) bootstrap.get("heavyResults");
         assertEquals(3, heavy.size());

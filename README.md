@@ -20,7 +20,7 @@
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| 首页大屏 / 地图 / 数据管理 | 可用 | 首页重车通行按服务端基准重车（100t/6轴）实时规则计算；首页区县韧性指标仍为演示值 |
+| 首页大屏 / 地图 / 数据管理 | 可用 | 首页重车通行按服务端基准重车（40t/6轴）实时规则计算，卫星/电子地图叠加桥隧按通行状态着色并支持点击弹出只读浮卡；首页区县韧性指标仍为演示值 |
 | 灾害风险评估 | 已实现 | 地震较完整（易损性模型 + DS0–DS4）；泥石流为待标定简化模型，专业模型集成中。见 [disaster.md](docs/modules/disaster.md)、[debris-flow.md](docs/modules/debris-flow.md) |
 | 重车通行 | 部分实现 | 路径规划为真实 Dijkstra（`POST /api/heavy/plan`，只读不落任务）；单设施通行采用确定性限载限界规则（`RULE_CHECK_V1`）+ 人工复核调整。见 [heavy-route.md](docs/modules/heavy-route.md) |
 | 路网韧性 | 演示 | 硬编码常量，未接研究方法。见 [resilience.md](docs/modules/resilience.md) |

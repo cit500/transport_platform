@@ -10,8 +10,8 @@ import java.util.Map;
 @Component
 @ConfigurationProperties(prefix = "app.heavy.baseline-vehicle")
 public class HeavyBaselineProperties {
-    private String profileName = "基准重车（100t）";
-    private double grossWeightTon = 100.0;
+    private String profileName = "基准重车（40t）";
+    private double grossWeightTon = 40.0;
     private int axleCount = 6;
     private double vehicleLengthM = 18.0;
     private double vehicleWidthM = 3.2;

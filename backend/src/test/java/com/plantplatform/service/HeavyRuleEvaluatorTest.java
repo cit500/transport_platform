@@ -38,8 +38,12 @@ class HeavyRuleEvaluatorTest {
                 "detail", Map.of("vertical_clearance_m", 5.0, "horizontal_clearance_m", 12.0)
         );
         assertEquals("PASS", evaluator.evaluate(tunnel, vehicle(100, 3.2, 4.2)).status());
-        assertEquals("CONDITIONAL", evaluator.evaluate(tunnel, vehicle(100, 3.2, 4.5)).status());
-        assertEquals("CONDITIONAL", evaluator.evaluate(tunnel, vehicle(100, 10.8, 3.5)).status());
+        assertEquals("PASS", evaluator.evaluate(tunnel, vehicle(100, 3.2, 4.5)).status());
+        assertEquals("PASS", evaluator.evaluate(tunnel, vehicle(100, 10.8, 3.5)).status());
+        var heightCond = evaluator.evaluate(tunnel, vehicle(100, 3.2, 4.55));
+        assertEquals("CONDITIONAL", heightCond.status());
+        assertTrue(heightCond.reason().contains(">90%"));
+        assertEquals("CONDITIONAL", evaluator.evaluate(tunnel, vehicle(100, 10.9, 3.5)).status());
         assertEquals("BLOCKED", evaluator.evaluate(tunnel, vehicle(100, 3.2, 5.2)).status());
         assertEquals("BLOCKED", evaluator.evaluate(tunnel, vehicle(100, 12.5, 4.0)).status());
 

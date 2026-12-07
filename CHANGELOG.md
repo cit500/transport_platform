@@ -12,8 +12,8 @@
 ## 2026-12-07 · 设施字段精简、交互/弹窗统一、重车规则判定与首页实时计算
 
 - **数据清洗与字段精简**：执行 `20261207_asset_schema_cleanup.sql`（合并重复桥梁 `id=1`→`id=9`，修正菜园坝大桥建成年份为 2007）；移除 `design_grade`/`design_speed_kmh` 等冗余列（改为从绑定 `road_edge` 派生）；`service_status` 收窄为 `IN_SERVICE` / `CLOSED` 两态并统一过滤停用设施；清理 `SYSTEM_SEED` 预置重车任务。
-- **前端字典与交互统一**：新增 `assetDictionary.js`、`MapAssetCard.vue` 与统一 `AssetDetailModal.vue`（合并原灾害两套弹窗，二级参数默认折叠），统一重车页/灾害页单击浮卡与状态枚举（`PASS`/`CONDITIONAL`/`BLOCKED`/`PENDING_DATA`）。
-- **重车确定性规则与首页实时判定**：新增 `HeavyRuleEvaluator`（`RULE_CHECK_V1`）替换随机模拟；首页重车概况切换为服务端基准重车（`app.heavy.baseline-vehicle`，默认 100t/6轴）实时判定，去除 `DENY`。
+- **前端字典与交互统一**：新增 `assetDictionary.js`、`MapAssetCard.vue` 与统一 `AssetDetailModal.vue`（合并原灾害两套弹窗，二级参数默认折叠），统一重车页/灾害页单击浮卡与状态枚举（`PASS`/`CONDITIONAL`/`BLOCKED`/`PENDING_DATA`）；首页卫星/电子地图叠加桥隧按基准重车结果着色并支持点击弹出只读摘要浮卡。
+- **重车确定性规则与首页实时判定**：新增 `HeavyRuleEvaluator`（`RULE_CHECK_V1`，桥梁限载 ≥85% / 宽 ≥90%、隧道净空 >90% 触发条件通行预警）替换随机模拟；基准重车与重车工作台默认车辆同步设为 40t/6轴（`app.heavy.baseline-vehicle`），首页重车概况切换为实时判定并去除 `DENY`。
 
 ## 2026-12-06 · 项目文档整理
 

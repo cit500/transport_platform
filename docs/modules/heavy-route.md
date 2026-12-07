@@ -61,7 +61,7 @@
 `HeavySimulationService.evaluateParameters(assetParameters, vehicleParameters)` 委托 `HeavyRuleEvaluator` 执行确定性规则校核（方法标识 `RULE_CHECK_V1`，`simulated=false`）：
 - **停用过滤**：`service_status='CLOSED'` 的设施在清单、地图与单设施评估中均被过滤或拒绝，不断开路网边。
 - **桥梁**：校验 `design_load_ton`（限载 / 允许总重）与 `deck_width_m`（桥面宽）；超限判 `BLOCKED`，荷载利用率 ≥ 85% 或车宽占桥面 ≥ 90% 判 `CONDITIONAL`，缺限载标 `PENDING_DATA`。
-- **隧道**：校验 `vertical_clearance_m` 与 `horizontal_clearance_m`；超净空判 `BLOCKED`，任一方向占比 ≥ 90% 判 `CONDITIONAL`，缺净空标 `PENDING_DATA`。
+- **隧道**：校验 `vertical_clearance_m` 与 `horizontal_clearance_m`；超净空判 `BLOCKED`，任一方向占比 > 90% 判 `CONDITIONAL`，缺净空标 `PENDING_DATA`。
 
 用户可以保留规则结论，也可以修改有效状态并填写调整理由（`source` 为 `RULE_CHECK` 或 `MANUAL_OVERRIDE`）。原规则结论、人工有效状态与理由分别保存，支持恢复原结论。重新评估时可选择保留或清除人工调整。关闭未保存结果时提示确认。
 

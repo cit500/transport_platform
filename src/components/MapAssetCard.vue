@@ -5,6 +5,9 @@ defineProps({
     asset: { type: Object, default: null },
     status: { type: String, default: 'PENDING_DATA' },
     subtitle: { type: String, default: '' },
+    reason: { type: String, default: '' },
+    damageLevel: { type: String, default: null },
+    readonly: { type: Boolean, default: false },
     evaluateLabel: { type: String, default: '评估' },
     evaluating: { type: Boolean, default: false }
 });
@@ -30,7 +33,12 @@ const emit = defineEmits(['detail', 'evaluate', 'close']);
         <span v-if="asset.assetCode">{{ asset.assetCode }}</span>
         <span v-if="subtitle">{{ subtitle }}</span>
     </div>
-    <div class="map-asset-card-actions">
+    <p v-if="reason" class="map-asset-card-reason">{{ reason }}</p>
+    <div v-if="damageLevel !== null" class="map-asset-card-damage">
+        <span>最近灾害损伤</span>
+        <strong>{{ damageLevel || '暂无' }}</strong>
+    </div>
+    <div v-if="!readonly" class="map-asset-card-actions">
         <button type="button" @click="emit('detail', asset)">详情</button>
         <button type="button" class="is-primary" :disabled="evaluating" @click="emit('evaluate', asset)">
             {{ evaluating ? '评估中…' : evaluateLabel }}

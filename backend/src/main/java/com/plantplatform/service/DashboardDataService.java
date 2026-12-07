@@ -46,10 +46,13 @@ public class DashboardDataService {
         response.put("damageDistribution",damageDistribution(damage));
         response.put("damageResults",damage);
         response.put("hazardNotices",hazardNotices());
+        String weightText = baseline.getGrossWeightTon() == Math.rint(baseline.getGrossWeightTon())
+                ? String.valueOf((long) baseline.getGrossWeightTon())
+                : String.valueOf(baseline.getGrossWeightTon());
         response.put("assistantQuestions",List.of(
             Map.of("questionCode","platform","answerText","平台统一管理路网、桥隧，以及重车通行、灾害影响和区域韧性分析结果。"),
             Map.of("questionCode","map","answerText","地图可切换韧性指数、路网连通度和灾害恢复能力，颜色由红到黄再到绿表示数值由低到高。"),
-            Map.of("questionCode","heavy","answerText","左侧按平台预设基准重车（100t/6轴），依据各在役桥隧的限载与净空参数实时判定可通行/条件通行/禁止通行/待核查。")
+            Map.of("questionCode","heavy","answerText",String.format("左侧按平台预设基准重车（%st/%d轴），依据各在役桥隧的限载与净空参数实时判定可通行/条件通行/禁止通行/待核查。", weightText, baseline.getAxleCount()))
         ));
         return response;
     }
