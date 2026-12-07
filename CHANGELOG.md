@@ -5,9 +5,15 @@
 ## 进行中
 
 - **泥石流专业模型集成**：方案与六项决策见 [debris-flow.md](docs/modules/debris-flow.md)；本机 Python 服务已跑通，尚未接入平台。
-- **重车单设施通行判定**：仍为 `RANDOM_SIMULATION_V1` 随机模拟，专业方法待替换，草案见 [2026-11-12_重车界面与判定设计](docs/history/2026-11-12_重车界面与判定设计.md)。
+- **重车保通路径重算**：单设施已切换 `RULE_CHECK_V1` 确定性规则，按通行结论联动重算保通路径待接入，相关草案见 [2026-11-12_重车界面与判定设计](docs/history/2026-11-12_重车界面与判定设计.md)。
 - **路网韧性**：演示实现，见 [resilience.md](docs/modules/resilience.md)。
 - **合同待办**：登录鉴权、异步任务调度、成果标准化导出、Python 协同服务。
+
+## 2026-12-07 · 设施字段精简、交互/弹窗统一、重车规则判定与首页实时计算
+
+- **数据清洗与字段精简**：执行 `20261207_asset_schema_cleanup.sql`（合并重复桥梁 `id=1`→`id=9`，修正菜园坝大桥建成年份为 2007）；移除 `design_grade`/`design_speed_kmh` 等冗余列（改为从绑定 `road_edge` 派生）；`service_status` 收窄为 `IN_SERVICE` / `CLOSED` 两态并统一过滤停用设施；清理 `SYSTEM_SEED` 预置重车任务。
+- **前端字典与交互统一**：新增 `assetDictionary.js`、`MapAssetCard.vue` 与统一 `AssetDetailModal.vue`（合并原灾害两套弹窗，二级参数默认折叠），统一重车页/灾害页单击浮卡与状态枚举（`PASS`/`CONDITIONAL`/`BLOCKED`/`PENDING_DATA`）。
+- **重车确定性规则与首页实时判定**：新增 `HeavyRuleEvaluator`（`RULE_CHECK_V1`）替换随机模拟；首页重车概况切换为服务端基准重车（`app.heavy.baseline-vehicle`，默认 100t/6轴）实时判定，去除 `DENY`。
 
 ## 2026-12-06 · 项目文档整理
 

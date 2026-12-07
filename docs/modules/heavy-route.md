@@ -1,8 +1,8 @@
-# 基础路径规划（2026-11-11）
+# 基础路径规划与重车判定（2026-12-07 更新）
 
 ## 本期实现
 
-重车页面 `/heavy` 改为基础路径规划工作台。左侧三个面板依次为路径规划、沿线桥梁和沿线隧道；地图沿用背景路网，独立叠加实际路径折线。底部支持拖动调整高度及“路径方案信息 / 路网与计算状态 / 评估日志”三个页签。路径统计展示总里程、经过边数、节点数、桥隧数量和算法耗时，不受清单状态筛选影响。
+重车页面 `/heavy` 改为基础路径规划工作台。左侧三个面板依次为路径规划、沿线桥梁和沿线隧道；地图沿用背景路网，独立叠加实际路径折线。点击地图设施图标或左侧清单可定位高亮并弹出轻量浮卡（提供【详情】与【通行评估】入口，详情弹窗与灾害页统一）。底部支持拖动调整高度及“路径方案信息 / 路网与计算状态 / 评估日志”三个页签。路径统计展示总里程、经过边数、节点数、桥隧数量和算法耗时，不受清单状态筛选影响。
 
 右侧三个面板依次为重车任务配置、沿线桥隧判定、执行保通路径规划。车辆参数在居中弹窗编辑，支持保存、另存方案，方案保存在浏览器 localStorage，键为 `plant.heavy.vehicle-profiles.v1`。每次单设施评估接收当前车辆参数，并在保存评估时将车辆快照写入数据库。车辆参数尚未参与最短路径筛选。非法参数与存储失败会明确提示。未评估设施显示待核查，右侧状态筛选作用于左侧两类清单。保通路径重算留待后续迭代。
 
@@ -52,15 +52,18 @@
 
 输入缺失、非有限值或经纬度越界返回 400；拓扑或道路几何异常返回 503。不同连通子网返回正常的 UNREACHABLE 响应，前端清空路径并显示原因。同节点返回 0 条边、1 个节点、0 里程。
 
-旧 `/api/heavy/evaluate` 和任务读取接口保留供兼容，新的页面调用独立的规划与单设施模拟接口。规划结果保持只读。用户保存的单设施模拟结果写入独立标记的分析记录，详见下节。
+旧 `/api/heavy/evaluate` 和任务读取接口保留供兼容（同样已切换为 `HeavyRuleEvaluator` 确定性规则并过滤 `CLOSED` 设施），新的页面调用独立的规划与单设施规则判定接口。规划结果保持只读。用户保存的单设施评估结果写入独立标记的分析记录，详见下节。
 
-## 单设施通行模拟（2026-11-12）
+## 单设施通行判定（2026-12-07 升级为确定性规则）
 
-左侧桥梁、隧道每行提供“通行评估”。居中弹窗读取数据库设施档案，展示当前重车参数、设施公共属性与桥梁或隧道专业参数。开始评估后，进度条随读取、计算响应及保存阶段更新。结论提供可通行、条件通行、禁止通行、待核查四种状态。
+左侧桥梁、隧道每行与地图浮卡均提供“通行评估”。居中弹窗读取数据库设施档案（公共基础信息 + 派生道路等级/限速/车道数 + 一级核心专业字段 + 默认折叠的二级参数），展示当前重车参数并执行校核。结论统一为四种状态：`PASS`（可通行）、`CONDITIONAL`（条件通行）、`BLOCKED`（禁止通行）、`PENDING_DATA`（待核查）。
 
-`HeavySimulationService.evaluateParameters(assetParameters, vehicleParameters)` 接收完整设施档案（专业字段位于 `detail`）与归一化车辆参数，当前均匀随机返回四种状态，方法标识为 `RANDOM_SIMULATION_V1`。后续专业方法可在该入口替换。界面始终标注随机模拟。
+`HeavySimulationService.evaluateParameters(assetParameters, vehicleParameters)` 委托 `HeavyRuleEvaluator` 执行确定性规则校核（方法标识 `RULE_CHECK_V1`，`simulated=false`）：
+- **停用过滤**：`service_status='CLOSED'` 的设施在清单、地图与单设施评估中均被过滤或拒绝，不断开路网边。
+- **桥梁**：校验 `design_load_ton`（限载 / 允许总重）与 `deck_width_m`（桥面宽）；超限判 `BLOCKED`，荷载利用率 ≥ 85% 或车宽占桥面 ≥ 90% 判 `CONDITIONAL`，缺限载标 `PENDING_DATA`。
+- **隧道**：校验 `vertical_clearance_m` 与 `horizontal_clearance_m`；超净空判 `BLOCKED`，任一方向占比 ≥ 90% 判 `CONDITIONAL`，缺净空标 `PENDING_DATA`。
 
-用户可以保留随机结论，也可以修改有效状态并填写调整理由。原计算结论、人工有效状态与理由分别保存，支持恢复原结论。重新评估时可选择保留或清除人工调整。关闭未保存结果时提示确认。
+用户可以保留规则结论，也可以修改有效状态并填写调整理由（`source` 为 `RULE_CHECK` 或 `MANUAL_OVERRIDE`）。原规则结论、人工有效状态与理由分别保存，支持恢复原结论。重新评估时可选择保留或清除人工调整。关闭未保存结果时提示确认。
 
 保存后同步更新左侧清单标签、地图设施颜色及常驻标签、右侧统计与单设施详情。右侧支持总览和单设施切换，也可以选择设施重新打开评估弹窗。重车任务配置面板仅管理车辆方案。
 
@@ -71,16 +74,16 @@
 | 接口 | 用途 |
 | --- | --- |
 | `GET /heavy/assets/{id}/context` | 设施档案与 `assetVersion` 指纹 |
-| `POST /heavy/assets/{id}/assess` | 接收 `{scenarioId, vehicle}`，返回含随机结论、参数快照及 `draftToken` 的只读草稿 |
+| `POST /heavy/assets/{id}/assess` | 接收 `{scenarioId, vehicle}`，返回含确定性规则结论、解释、建议、参数快照及 `draftToken` 的只读草稿 |
 | `POST /heavy/assessment-saves` | 接收 `{scenarioId, vehicle, draftToken, overrideStatus?, overrideReason?}`，保存结果并返回 `savedAssessmentId` |
 | `POST /heavy/assessment-saves` | 修改已保存记录时以 `savedAssessmentId` 替换 `draftToken`，追加历史并保存 `parentAssessmentId` |
 | `POST /heavy/assessment-validations` | 接收 `{scenarioId, vehicle, savedAssessmentIds}`，返回仍可复用的 `validAssessmentIds` |
 
-`vehicle` 包含 `profileName`、`grossWeightTon`、`vehicleLengthM`、`vehicleWidthM`、`vehicleHeightM`、`axleCount`、`plannedSpeedKmh`。数值必须为有限正数，轴数必须为整数。人工状态与随机结论不同时，必须填写1至500字调整理由。
+`vehicle` 包含 `profileName`、`grossWeightTon`、`vehicleLengthM`、`vehicleWidthM`、`vehicleHeightM`、`axleCount`、`plannedSpeedKmh`。数值必须为有限正数，轴数必须为整数。人工状态与规则结论不同时，必须填写1至500字调整理由。
 
-草稿签名有效期30分钟，后端重启后未保存草稿失效。保存时重新核对情景、车辆快照和设施数据指纹。设施档案变化后需重新评估。
+草稿签名有效期30分钟，后端重启后未保存草稿失效。保存时重新核对情景、车辆快照、设施状态与设施数据指纹。设施档案变化后需重新评估。
 
-模拟记录沿用现有 `analysis_task` 与 `analysis_result`，任务类型为 `OTHER`，设施结果 `target_type` 为 `HEAVY_SIMULATION`，详情保存 `simulated=true` 与方法标识。首页正式重车通行结果仍按原有 `HEAVY` / `HEAVY_PASS` 读取。
+评估记录沿用现有 `analysis_task` 与 `analysis_result`，任务类型为 `OTHER`，设施结果 `target_type` 为 `HEAVY_RULE`，详情保存 `simulated=false` 与方法标识 `RULE_CHECK_V1`。首页重车概况已切换为服务端按预设基准重车（`app.heavy.baseline-vehicle`）实时执行同套规则，不再依赖 `SYSTEM_SEED` 预置任务。
 
 车辆参数或方案名变化时，当前沿线结论失效，数据库历史保留。修改起终点重新规划时，同一情景下的沿线重合设施通过后端核对后复用已保存结果。重置会清空当前情景。当前页面状态未做刷新恢复，已保存历史可在数据管理的“其他”任务中查询。
 
