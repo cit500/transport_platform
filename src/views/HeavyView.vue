@@ -37,7 +37,11 @@ const selectedAssessment = computed(() => selectedAsset.value == null ? null : a
 const selectedFacility = computed(() => result.value?.assets?.find(a => String(a.id)===String(selectedAsset.value)) || null);
 function assessmentOf(asset) { return assessments.value[String(asset.id)]; }
 function effectiveStatus(asset) { return assessmentOf(asset)?.effectiveStatus || 'PENDING_DATA'; }
-function sourceLabel(asset) { const item=assessmentOf(asset); return !item?'尚未评估':item.source==='MANUAL_SIMULATION'?'人工调整 · 模拟':'随机模拟'; }
+function sourceLabel(asset) {
+    const item = assessmentOf(asset);
+    if (!item) return '尚未评估';
+    return item.source === 'MANUAL_OVERRIDE' || item.source === 'MANUAL_SIMULATION' ? '人工调整' : '规则判定';
+}
 function openAssessment(asset) {
     if(loading.value)return;
     const id = asset.id ?? asset.assetId;
@@ -47,11 +51,12 @@ function openAssessment(asset) {
 }
 function saveAssessment(saved) {
     assessments.value={...assessments.value,[String(saved.assetId)]:saved};
-    addLog('已保存 '+saved.asset.assetName+'：'+statusLabel(saved.effectiveStatus)+'（'+(saved.source==='MANUAL_SIMULATION'?'人工调整 · 模拟':'随机模拟')+'），记录 #'+saved.savedAssessmentId);
+    const srcText = saved.source==='MANUAL_OVERRIDE'||saved.source==='MANUAL_SIMULATION' ? '人工调整' : '规则判定';
+    addLog('已保存 '+saved.asset.assetName+'：'+statusLabel(saved.effectiveStatus)+'（'+srcText+'），记录 #'+saved.savedAssessmentId);
 }
 function invalidateAssessment(id) {
     const next={...assessments.value}; delete next[String(id)]; assessments.value=next;
-    addLog('设施档案已变化，原模拟结论已失效，请重新评估');
+    addLog('设施档案已变化，原评估结论已失效，请重新评估');
 }
 watch(() => JSON.stringify(vehicleSnapshot(vehicle.value)), () => {
     if(Object.keys(assessments.value).length)addLog('车辆参数已变化，沿线原结论已失效；已保存历史仍保留在数据库');
@@ -224,21 +229,21 @@ onMounted(loadMap);
         <p v-if="vehicleError && !vehicleDialogOpen" class="route-error" role="alert">{{ vehicleError }}</p>
       </section>
       <section class="tech-panel route-assessment-panel"><h2 class="tech-panel-title">沿线桥隧判定</h2>
-        <div class="route-assessment-tabs"><button :class="{'is-active':assessmentTab==='overview'}" @click="assessmentTab='overview'">总览</button><button :class="{'is-active':assessmentTab==='detail'}" @click="assessmentTab='detail'">单设施</button><span>随机模拟</span></div>
+        <div class="route-assessment-tabs"><button :class="{'is-active':assessmentTab==='overview'}" @click="assessmentTab='overview'">总览</button><button :class="{'is-active':assessmentTab==='detail'}" @click="assessmentTab='detail'">单设施</button><span>限载限界</span></div>
         <template v-if="assessmentTab==='overview'">
         <div class="route-assessment-header"><span>沿线共 {{ result?.assets?.length||0 }} 处</span><button :class="{'is-active':statusFilter==='ALL'}" @click="statusFilter='ALL'">显示全部</button></div>
         <div class="route-status-filters"><button v-for="status in statusOptions" :key="status.key" :class="['status-'+status.key,{'is-active':statusFilter===status.key}]" :aria-pressed="statusFilter===status.key" @click="statusFilter=status.key"><span><i></i>{{ status.label }}</span><strong>{{ status.count }}</strong></button></div>
-        <div class="route-assessment-note"><strong>{{ !result ? '等待路径规划' : '沿线已保存 '+result.assets.filter(a=>assessmentOf(a)).length+' 处模拟评估' }}</strong><p>点击状态筛选左侧清单；随机结论不代表真实通行能力。</p></div>
+        <div class="route-assessment-note"><strong>{{ !result ? '等待路径规划' : '沿线已保存 '+result.assets.filter(a=>assessmentOf(a)).length+' 处通行评估' }}</strong><p>点击状态筛选左侧清单；单设施判定依据桥梁限载/桥面宽与隧道净空。</p></div>
         </template>
         <div v-else class="route-single-assessment">
           <select v-model="selectedAsset" aria-label="选择沿线设施"><option :value="null">选择桥梁或隧道</option><option v-for="asset in result?.assets||[]" :key="asset.id" :value="asset.id">{{ asset.assetName }}</option></select>
           <template v-if="selectedFacility"><h3>{{ selectedFacility.assetName }}</h3><strong :class="'pass-status-'+effectiveStatus(selectedFacility)">{{ statusLabel(effectiveStatus(selectedFacility)) }}</strong><small>{{ sourceLabel(selectedFacility) }}</small>
-            <dl v-if="selectedAssessment"><dt>原随机结论</dt><dd>{{ statusLabel(selectedAssessment.algorithmStatus) }}</dd><dt>评估车辆</dt><dd>{{ selectedAssessment.vehicle.profileName }}</dd><dt>记录编号</dt><dd>#{{ selectedAssessment.savedAssessmentId }}</dd></dl>
-            <p>{{ selectedAssessment?.overrideReason || (selectedAssessment ? '当前显示已保存的随机模拟结果。' : '该设施尚未评估。') }}</p><button @click="openAssessment(selectedFacility)">打开评估详情</button>
+            <dl v-if="selectedAssessment"><dt>规则判定结论</dt><dd>{{ statusLabel(selectedAssessment.algorithmStatus) }}</dd><dt>评估车辆</dt><dd>{{ selectedAssessment.vehicle.profileName }}</dd><dt>记录编号</dt><dd>#{{ selectedAssessment.savedAssessmentId }}</dd></dl>
+            <p>{{ selectedAssessment?.overrideReason || selectedAssessment?.explanation || '该设施尚未评估。' }}</p><button @click="openAssessment(selectedFacility)">打开评估详情</button>
           </template><p v-else class="empty-tip">选择设施查看或发起单独评估</p>
         </div>
       </section>
-      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot"></span>{{ !result?.reachable ? '等待基础路径规划' : '模拟评估流程已接入' }}</div><p>当前结论由随机函数产生，保通路径重算将在后续迭代接入。</p><button disabled title="本轮仅演示单设施评估与人工调整">执行保通路径规划</button></section>
+      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot"></span>{{ !result?.reachable ? '等待基础路径规划' : '限载限界规则已接入' }}</div><p>单设施已接入限载限界判定，按通行结论联动重算保通路径将在后续迭代接入。</p><button disabled title="保通路径重算待后续接入">执行保通路径规划</button></section>
     </aside>
   </main>
   <VehicleProfileDialog :open="vehicleDialogOpen" :profile="vehicle" :error="vehicleError" @close="vehicleDialogOpen=false" @save="saveVehicle" />

@@ -3,6 +3,7 @@ package com.plantplatform.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import javax.crypto.Mac;
@@ -12,22 +13,27 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 
-/** 仅供交互演示：真实参数快照 + 随机结论，与正式 HEAVY_PASS 结果隔离。 */
+/** 单设施重车通行规则评估：确定性限载限界校核 + 人工复核调整持久化。 */
 @Service
 public class HeavySimulationService {
-    public static final String METHOD = "RANDOM_SIMULATION_V1";
+    public static final String METHOD = HeavyRuleEvaluator.METHOD;
     public static final List<String> STATUSES = List.of("PASS", "CONDITIONAL", "BLOCKED", "PENDING_DATA");
     private static final List<String> VEHICLE_FIELDS = List.of("grossWeightTon", "vehicleLengthM", "vehicleWidthM",
             "vehicleHeightM", "axleCount", "plannedSpeedKmh");
     private final AdminService admin;
     private final AnalysisStore store;
     private final ObjectMapper mapper;
+    private final HeavyRuleEvaluator evaluator;
     private final byte[] signingKey = new byte[32];
 
     public HeavySimulationService(AdminService admin, AnalysisStore store, ObjectMapper mapper) {
-        this.admin = admin; this.store = store;
+        this(admin, store, mapper, new HeavyRuleEvaluator());
+    }
+
+    @Autowired
+    public HeavySimulationService(AdminService admin, AnalysisStore store, ObjectMapper mapper, HeavyRuleEvaluator evaluator) {
+        this.admin = admin; this.store = store; this.evaluator = evaluator;
         this.mapper = mapper.copy().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
         new SecureRandom().nextBytes(signingKey);
     }
@@ -39,26 +45,32 @@ public class HeavySimulationService {
 
     public Map<String, Object> assess(long assetId, Map<String, Object> input) {
         var asset = admin.asset(assetId);
+        if ("CLOSED".equalsIgnoreCase(String.valueOf(asset.get("serviceStatus")))) {
+            throw new IllegalArgumentException("该设施已停用，不参与重车通行评估");
+        }
         Map<String, Object> vehicle = normalizeVehicle(input.get("vehicle"));
         String scenarioId = scenario(input.get("scenarioId"));
+        HeavyRuleEvaluator.RuleOutcome outcome = evaluator.evaluate(asset, vehicle);
         Map<String, Object> draft = new LinkedHashMap<>();
         draft.put("draftId", UUID.randomUUID().toString());
         draft.put("scenarioId", scenarioId); draft.put("assetId", assetId);
         draft.put("asset", asset); draft.put("assetVersion", fingerprint(asset));
-        draft.put("vehicle", vehicle); draft.put("algorithmStatus", evaluateParameters(asset, vehicle));
-        draft.put("method", METHOD); draft.put("simulated", true);
+        draft.put("vehicle", vehicle); draft.put("algorithmStatus", outcome.status());
+        draft.put("method", METHOD); draft.put("simulated", false);
         draft.put("evaluatedAt", Instant.now().toString()); draft.put("issuedAt", System.currentTimeMillis());
-        draft.put("explanation", "随机模拟结论，仅用于验证界面与保存流程；不依据荷载、净空或结构安全计算。");
+        draft.put("explanation", outcome.reason());
+        draft.put("recommendedAction", outcome.action());
+        draft.put("metrics", outcome.metrics());
         String json = json(draft);
         draft.put("draftToken", Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8))
                 + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(sign(json)));
         return draft;
     }
 
-    /** 后续专业评估的唯一替换入口；当前明确忽略参数的物理含义，均匀随机返回四种状态。 */
+    /** 确定性规则判定入口。 */
     public String evaluateParameters(Map<String, Object> assetParameters, Map<String, Object> vehicleParameters) {
         Objects.requireNonNull(assetParameters); Objects.requireNonNull(vehicleParameters);
-        return STATUSES.get(ThreadLocalRandom.current().nextInt(STATUSES.size()));
+        return evaluator.evaluate(assetParameters, vehicleParameters).status();
     }
 
     /** 重新规划时只复用同一情景、同一车辆且设施数据未变化的已保存结果。 */
@@ -89,7 +101,7 @@ public class HeavySimulationService {
         if (input.get("savedAssessmentId") != null) {
             parentId = positiveId(input.get("savedAssessmentId"));
             result = new LinkedHashMap<>(store.result(parentId, "OTHER"));
-            if (!METHOD.equals(result.get("method"))) throw new IllegalArgumentException("不是模拟通行评估记录");
+            if (!METHOD.equals(result.get("method"))) throw new IllegalArgumentException("不是有效重车规则评估记录");
         } else {
             result = readDraft(String.valueOf(input.getOrDefault("draftToken", "")));
         }
@@ -97,7 +109,10 @@ public class HeavySimulationService {
         if (!normalizeVehicle(input.get("vehicle")).equals(result.get("vehicle")))
             throw new IllegalArgumentException("车辆参数已变化，请重新评估");
         long assetId = positiveId(result.get("assetId"));
-        if (!fingerprint(admin.asset(assetId)).equals(result.get("assetVersion")))
+        var latestAsset = admin.asset(assetId);
+        if ("CLOSED".equalsIgnoreCase(String.valueOf(latestAsset.get("serviceStatus"))))
+            throw new IllegalArgumentException("该设施已停用，不参与重车通行评估");
+        if (!fingerprint(latestAsset).equals(result.get("assetVersion")))
             throw new IllegalArgumentException("设施档案已变化，请重新评估");
         String algorithm = String.valueOf(result.get("algorithmStatus"));
         String effective = input.get("overrideStatus") == null ? algorithm : String.valueOf(input.get("overrideStatus"));
@@ -106,17 +121,17 @@ public class HeavySimulationService {
         String reason = String.valueOf(input.getOrDefault("overrideReason", "")).trim();
         if (manual && (reason.isBlank() || reason.length() > 500)) throw new IllegalArgumentException("人工调整请填写1至500字理由");
         result.remove("draftToken");
-        result.put("effectiveStatus", effective); result.put("source", manual ? "MANUAL_SIMULATION" : "RANDOM_SIMULATION");
+        result.put("effectiveStatus", effective); result.put("source", manual ? "MANUAL_OVERRIDE" : "RULE_CHECK");
         result.put("overrideReason", manual ? reason : ""); result.put("savedAt", Instant.now().toString());
         result.put("parentAssessmentId", parentId);
         var asset = (Map<?, ?>) result.get("asset");
         Map<String, Object> taskInput = new LinkedHashMap<>();
         taskInput.put("purpose", METHOD); taskInput.put("scenarioId", scenarioId); taskInput.put("assetId", assetId);
         taskInput.put("vehicle", result.get("vehicle")); taskInput.put("parentAssessmentId", parentId);
-        String taskName = "[模拟通行] " + asset.get("assetName");
+        String taskName = "[重车通行评估] " + asset.get("assetName");
         long id = store.start("OTHER", taskName.substring(0, Math.min(150, taskName.length())), taskInput);
         result.put("savedAssessmentId", id);
-        store.addResult(id, "ASSET", "HEAVY_SIMULATION", String.valueOf(assetId), effective, null, result);
+        store.addResult(id, "ASSET", "HEAVY_RULE", String.valueOf(assetId), effective, null, result);
         store.complete(id, result);
         return result;
     }
@@ -140,7 +155,7 @@ public class HeavySimulationService {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(signingKey, "HmacSHA256"));
             return mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) { throw new IllegalStateException("无法生成模拟评估草稿"); }
+        } catch (Exception e) { throw new IllegalStateException("无法生成评估草稿"); }
     }
     private String fingerprint(Object value) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json(value).getBytes(StandardCharsets.UTF_8))); }

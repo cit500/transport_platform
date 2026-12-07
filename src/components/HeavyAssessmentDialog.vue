@@ -1,7 +1,16 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../services/api.js';
-import { PASSABILITY, statusLabel, vehicleFields, vehicleSnapshot, assetFieldLabels } from '../services/heavyAssessment.js';
+import {
+    BRIDGE_PRIMARY_FIELDS,
+    BRIDGE_SECONDARY_FIELDS,
+    TUNNEL_PRIMARY_FIELDS,
+    TUNNEL_SECONDARY_FIELDS,
+    assetTypeLabel,
+    formatAssetFieldValue,
+    serviceStatusLabel
+} from '../constants/assetDictionary.js';
+import { PASSABILITY, statusLabel, vehicleFields, vehicleSnapshot } from '../services/heavyAssessment.js';
 
 const props = defineProps({ open:Boolean, asset:Object, vehicle:{type:Object,required:true}, scenarioId:String, saved:Object });
 const emit = defineEmits(['close','saved','invalidated']);
@@ -11,11 +20,26 @@ const dialog = ref(), closeButton = ref();
 let version = 0, controller, priorFocus, selectedVehicle;
 const busy = computed(() => ['loading','running','saving'].includes(phase.value));
 const asset = computed(() => context.value?.asset || assessment.value?.asset || props.asset || {});
-const parameters = computed(() => Object.entries(asset.value.detail || {}).filter(([key]) => key !== 'asset_id'));
+const primarySchema = computed(() => asset.value.assetType === 'TUNNEL' ? TUNNEL_PRIMARY_FIELDS : BRIDGE_PRIMARY_FIELDS);
+const secondarySchema = computed(() => asset.value.assetType === 'TUNNEL' ? TUNNEL_SECONDARY_FIELDS : BRIDGE_SECONDARY_FIELDS);
+const primaryParameters = computed(() => {
+    const raw = asset.value.detail || {};
+    return primarySchema.value.map(([key, label]) => [key, label, formatAssetFieldValue(key, raw[key])]);
+});
+const secondaryParameters = computed(() => {
+    const raw = asset.value.detail || {};
+    return secondarySchema.value.map(([key, label]) => ({
+        key,
+        label,
+        value: formatAssetFieldValue(key, raw[key]),
+        filled: raw[key] != null && raw[key] !== ''
+    }));
+});
+const filledSecondaryCount = computed(() => secondaryParameters.value.filter((item) => item.filled).length);
 const manual = computed(() => assessment.value && effectiveStatus.value !== assessment.value.algorithmStatus);
 const dirty = computed(() => assessment.value && (!assessment.value.savedAssessmentId
     || effectiveStatus.value !== assessment.value.effectiveStatus || (manual.value ? reason.value.trim() : '') !== (assessment.value.overrideReason || '')));
-const phaseLabel = computed(() => ({loading:'正在读取设施档案',running:'正在执行随机模拟评估',saving:'正在保存评估结果',done:'评估已完成',saved:'结果已保存',idle:'参数已就绪',failed:'操作失败'})[phase.value]);
+const phaseLabel = computed(() => ({loading:'正在读取设施档案',running:'正在执行限载限界规则判定',saving:'正在保存评估结果',done:'评估已完成',saved:'结果已保存',idle:'参数已就绪',failed:'操作失败'})[phase.value]);
 function requestClose() {
     if (busy.value) return;
     if (dirty.value) { discardPrompt.value=true; return; }
@@ -91,66 +115,81 @@ onBeforeUnmount(() => { version++; controller?.abort(); document.removeEventList
 </script>
 
 <template>
-<Teleport to="body"><div v-if="open" class="heavy-assessment-backdrop" @click.self="requestClose">
-  <section ref="dialog" class="heavy-assessment-dialog" role="dialog" aria-modal="true" aria-labelledby="heavy-assessment-title">
-    <header><div><span class="simulation-badge">随机模拟 · 非正式评估</span><h2 id="heavy-assessment-title">{{ asset.assetName }} · 通行评估</h2></div><button ref="closeButton" :disabled="busy" aria-label="关闭通行评估弹窗" @click="requestClose">×</button></header>
-    <div class="heavy-assessment-body">
-      <p class="assessment-simulation-note">本次结论由随机函数产生，仅用于演示评估、人工调整与保存流程，不代表实际通行能力。</p>
+<Teleport to="body"><div v-if="open" class="unified-modal-overlay" @click.self="requestClose">
+  <section ref="dialog" class="unified-modal heavy-assessment-dialog" role="dialog" aria-modal="true" aria-labelledby="heavy-assessment-title">
+    <header class="unified-modal-head">
+      <div class="unified-modal-title">
+        <strong id="heavy-assessment-title">{{ asset.assetName }} · 通行评估</strong>
+        <span class="status-pill" :class="asset.assetType === 'TUNNEL' ? 'is-tunnel' : 'is-bridge'">{{ assetTypeLabel(asset.assetType) }}</span>
+        <span class="status-pill is-ok">规则判定 · 限载限界校核</span>
+      </div>
+      <button ref="closeButton" class="unified-modal-close" :disabled="busy" aria-label="关闭通行评估弹窗" @click="requestClose">×</button>
+    </header>
+    <div class="unified-modal-body">
+      <p class="assessment-rule-note">依据桥梁限载/桥面宽与隧道净空参数执行确定性规则校核，支持人工复核调整并保存。</p>
       <div class="assessment-parameter-columns">
         <section><h3>本次重车参数</h3><p>{{ selectedVehicle?.profileName }}</p><dl><template v-for="[key,label,unit] in vehicleFields" :key="key"><dt>{{ label }}</dt><dd>{{ selectedVehicle?.[key] }} {{ unit }}</dd></template></dl></section>
-        <section><h3>{{ asset.assetType==='BRIDGE'?'桥梁':'隧道' }}参数</h3><p>{{ asset.assetCode || '读取中…' }}</p><dl>
-          <dt>运营状态</dt><dd>{{ {IN_SERVICE:'运营中',MAINTENANCE:'维护中',CLOSED:'已关闭'}[asset.serviceStatus] || '缺失' }}</dd>
-          <dt>建造年份</dt><dd>{{ asset.constructionYear || '缺失' }}</dd><dt>设计等级</dt><dd>{{ asset.designGrade || '缺失' }}</dd>
-          <template v-for="[key,value] in parameters" :key="key"><dt>{{ assetFieldLabels[key] || key }}</dt><dd>{{ value==null||value==='' ? '缺失' : typeof value==='boolean' ? (value?'是':'否') : value }}</dd></template>
-        </dl><p v-if="context && !parameters.length" class="assessment-missing">专业参数尚未录入；随机模拟仍可执行。</p></section>
+        <section><h3>{{ asset.assetType==='BRIDGE'?'桥梁':'隧道' }}核心参数</h3><p>{{ asset.assetCode || '读取中…' }}</p><dl>
+          <dt>服务状态</dt><dd>{{ serviceStatusLabel(asset.serviceStatus) }}</dd>
+          <dt>建成年份</dt><dd>{{ asset.constructionYear || '--' }}</dd>
+          <dt>道路等级</dt><dd>{{ asset.roadClass || '--' }}</dd>
+          <dt>设计速度</dt><dd>{{ asset.designSpeedKmh != null ? `${asset.designSpeedKmh} km/h` : '--' }}</dd>
+          <dt>车道数</dt><dd>{{ asset.laneCount != null ? asset.laneCount : '--' }}</dd>
+          <template v-for="[key,label,val] in primaryParameters" :key="key"><dt>{{ label }}</dt><dd>{{ val }}</dd></template>
+        </dl>
+        <details v-if="secondaryParameters.length" class="unified-secondary-details assessment-secondary">
+          <summary><span>更多专业参数（二级字段）</span><small>已填 {{ filledSecondaryCount }} / {{ secondaryParameters.length }} 项</small></summary>
+          <dl><template v-for="item in secondaryParameters" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></template></dl>
+        </details>
+        </section>
       </div>
-      <section class="assessment-progress-section"><div><strong>{{ phaseLabel }}</strong><span>{{ progress }}%</span></div><progress :value="progress" max="100" :aria-label="phaseLabel"></progress><small>读取参数 → 随机模拟 → 查看结论 → 保存；进度按实际请求阶段更新。</small></section>
+      <section class="assessment-progress-section"><div><strong>{{ phaseLabel }}</strong><span>{{ progress }}%</span></div><progress :value="progress" max="100" :aria-label="phaseLabel"></progress><small>读取参数 → 限载限界规则校核 → 查看结论 → 保存；进度按实际请求阶段更新。</small></section>
       <section v-if="assessment" class="assessment-conclusion">
-        <div><span>随机计算结论</span><strong :class="'pass-status-'+assessment.algorithmStatus">{{ statusLabel(assessment.algorithmStatus) }}</strong><small>{{ assessment.evaluatedAt?.replace('T',' ').slice(0,19) }} UTC</small></div>
+        <div><span>规则判定结论</span><strong :class="'pass-status-'+assessment.algorithmStatus">{{ statusLabel(assessment.algorithmStatus) }}</strong><small>{{ assessment.evaluatedAt?.replace('T',' ').slice(0,19) }} UTC</small></div>
         <p>{{ assessment.explanation }}</p>
-        <div class="assessment-manual-controls"><label>当前有效状态<select v-model="effectiveStatus" :disabled="busy" aria-label="当前有效通行状态"><option v-for="s in PASSABILITY" :key="s.key" :value="s.key">{{ s.label }}</option></select></label><button :disabled="busy" @click="restore">恢复计算结论</button></div>
+        <p v-if="assessment.recommendedAction" class="assessment-action">处置建议：{{ assessment.recommendedAction }}</p>
+        <div class="assessment-manual-controls"><label>当前有效状态<select v-model="effectiveStatus" :disabled="busy" aria-label="当前有效通行状态"><option v-for="s in PASSABILITY" :key="s.key" :value="s.key">{{ s.label }}</option></select></label><button class="unified-modal-btn" :disabled="busy" @click="restore">恢复规则结论</button></div>
         <label v-if="manual" class="assessment-reason">人工调整理由<textarea v-model="reason" :disabled="busy" maxlength="500" rows="2" placeholder="填写本次任务下调整状态的理由"></textarea></label>
-        <p class="assessment-effective">保存后生效：<strong :class="'pass-status-'+effectiveStatus">{{ statusLabel(effectiveStatus) }}</strong> · {{ manual?'人工调整（模拟）':'随机模拟' }}<span v-if="dirty"> · 尚未保存</span></p>
+        <p class="assessment-effective">保存后生效：<strong :class="'pass-status-'+effectiveStatus">{{ statusLabel(effectiveStatus) }}</strong> · {{ manual?'人工调整':'规则判定' }}<span v-if="dirty"> · 尚未保存</span></p>
       </section>
       <p v-if="error" class="assessment-error" role="alert">{{ error }}</p>
-      <div v-if="rerunPrompt" class="assessment-confirm" role="alert"><p>重新评估将产生新随机结论。如何处理当前人工调整及未保存结果？</p><button @click="run(false)">重新计算并清除调整</button><button v-if="manual" @click="run(true)">重新计算并保留调整</button><button @click="rerunPrompt=false">取消</button></div>
-      <div v-if="discardPrompt" class="assessment-confirm" role="alert"><p>当前结果或调整尚未保存，是否放弃？</p><button @click="discardPrompt=false">继续编辑</button><button @click="$emit('close')">放弃并关闭</button></div>
+      <div v-if="rerunPrompt" class="assessment-confirm" role="alert"><p>重新评估将按当前设施与车辆参数重新计算。如何处理当前人工调整及未保存结果？</p><button class="unified-modal-btn" @click="run(false)">重新计算并清除调整</button><button v-if="manual" class="unified-modal-btn" @click="run(true)">重新计算并保留调整</button><button class="unified-modal-btn" @click="rerunPrompt=false">取消</button></div>
+      <div v-if="discardPrompt" class="assessment-confirm" role="alert"><p>当前结果或调整尚未保存，是否放弃？</p><button class="unified-modal-btn" @click="discardPrompt=false">继续编辑</button><button class="unified-modal-btn" @click="$emit('close')">放弃并关闭</button></div>
     </div>
-    <footer><span>{{ assessment?.savedAssessmentId ? '已保存记录 #'+assessment.savedAssessmentId : '保存后才同步清单与地图' }}</span><button :disabled="busy" @click="requestClose">返回</button><button :disabled="busy||!context" @click="start">{{ assessment?'重新评估':'开始评估' }}</button><button class="is-primary" :disabled="busy||!assessment||!dirty" @click="save">{{ phase==='saving'?'保存中…':'保存结果' }}</button></footer>
+    <footer class="unified-modal-foot"><span>{{ assessment?.savedAssessmentId ? '已保存记录 #'+assessment.savedAssessmentId : '保存后才同步清单与地图' }}</span><button class="unified-modal-btn" :disabled="busy" @click="requestClose">返回</button><button class="unified-modal-btn" :disabled="busy||!context" @click="start">{{ assessment?'重新评估':'开始评估' }}</button><button class="unified-modal-btn is-primary" :disabled="busy||!assessment||!dirty" @click="save">{{ phase==='saving'?'保存中…':'保存结果' }}</button></footer>
   </section>
 </div></Teleport>
 </template>
 
 <style>
-.heavy-assessment-backdrop { position:fixed; inset:0; z-index:6100; display:flex; align-items:center; justify-content:center; padding:24px; background:#000b; }
-.heavy-assessment-dialog { width:min(920px,calc(100vw - 48px)); max-height:92vh; display:flex; flex-direction:column; border:1px solid #3d677f; border-radius:7px; background:#091b2b; color:#bad5e6; box-shadow:0 24px 80px #000b; font-family:"Microsoft YaHei",sans-serif; }
-.heavy-assessment-dialog header { flex:none; display:flex; justify-content:space-between; align-items:center; padding:17px 22px; border-bottom:1px solid #27465f; }
-.heavy-assessment-dialog h2 { font-size:19px; font-weight:500; margin:8px 0 0; color:#d4edf6; }
-.heavy-assessment-dialog header button { background:transparent; border:0; color:#9ac4da; font-size:26px; }
-.simulation-badge { display:inline-block; color:#ddb97a; background:#463b213d; border:1px solid #74603b; border-radius:3px; padding:3px 7px; font-size:11px; }
-.heavy-assessment-body { min-height:0; overflow-y:auto; padding:15px 22px; }
-.assessment-simulation-note { font-size:12px; color:#c7b284; margin:0 0 15px; line-height:1.7; }
-.assessment-parameter-columns { display:grid; grid-template-columns:1fr 1.2fr; gap:14px; }
-.assessment-parameter-columns section { border:1px solid #24415a; border-radius:4px; padding:13px; background:#051625; }
+.heavy-assessment-dialog { width:min(900px,calc(100vw - 48px)); }
+.assessment-rule-note { font-size:12px; color:#8fb7cc; margin:0; line-height:1.6; }
+.assessment-parameter-columns { display:grid; grid-template-columns:1fr 1.25fr; gap:14px; }
+.assessment-parameter-columns > section { border:1px solid #24415a; border-radius:4px; padding:13px; background:#051625; }
 .assessment-parameter-columns h3 { font-size:14px; color:#b8deed; font-weight:500; margin:0; }
 .assessment-parameter-columns p { font-size:12px; color:#718fa8; margin:8px 0 12px; }
-.assessment-parameter-columns dl { display:grid; grid-template-columns:minmax(90px,1fr) minmax(50px,1fr); gap:9px; margin:0; font-size:12px; }
-.assessment-parameter-columns dt { color:#6f96ae; } .assessment-parameter-columns dd { margin:0; color:#b9d4e3; overflow-wrap:anywhere; }
-.assessment-progress-section { margin-top:16px; } .assessment-progress-section div { display:flex; justify-content:space-between; font-size:12px; }
-.assessment-progress-section strong { font-weight:500; } .assessment-progress-section progress { width:100%; height:8px; margin:9px 0; accent-color:#46bed6; }
+.assessment-parameter-columns dl { display:grid; grid-template-columns:minmax(108px,1fr) minmax(60px,1fr); gap:8px 10px; margin:0; font-size:12px; }
+.assessment-parameter-columns dt { color:#6f96ae; }
+.assessment-parameter-columns dd { margin:0; color:#b9d4e3; overflow-wrap:anywhere; }
+.assessment-secondary { margin-top:10px; }
+.assessment-secondary dl { padding:10px; border-top:1px solid #1c3d54; }
+.assessment-progress-section { margin-top:2px; }
+.assessment-progress-section div { display:flex; justify-content:space-between; font-size:12px; }
+.assessment-progress-section strong { font-weight:500; }
+.assessment-progress-section progress { width:100%; height:8px; margin:8px 0; accent-color:#46bed6; }
 .assessment-progress-section small { font-size:11px; color:#6d91aa; }
-.assessment-conclusion { margin-top:16px; padding:14px; border:1px solid #2c5168; background:#0c2638; }
-.assessment-conclusion > div:first-child { display:flex; gap:15px; align-items:center; font-size:12px; } .assessment-conclusion small { color:#6d91a9; font-size:11px; margin-left:auto; }
-.assessment-conclusion > p { font-size:12px; color:#8aa8bb; line-height:1.7; margin:10px 0; }
-.assessment-manual-controls { display:flex; gap:14px; align-items:flex-end; } .assessment-manual-controls label { font-size:12px; flex:1; }
+.assessment-conclusion { padding:14px; border:1px solid #2c5168; border-radius:4px; background:#0c2638; }
+.assessment-conclusion > div:first-child { display:flex; gap:15px; align-items:center; font-size:12px; }
+.assessment-conclusion small { color:#6d91a9; font-size:11px; margin-left:auto; }
+.assessment-conclusion > p { font-size:12px; color:#9ec0d4; line-height:1.65; margin:8px 0; }
+.assessment-action { color:#7ce2f5 !important; }
+.assessment-manual-controls { display:flex; gap:14px; align-items:flex-end; }
+.assessment-manual-controls label { font-size:12px; flex:1; }
 .assessment-manual-controls select,.assessment-reason textarea { display:block; width:100%; box-sizing:border-box; background:#041725; color:#b8d5e6; padding:8px; border:1px solid #34536b; margin-top:6px; }
 .assessment-reason { display:block; font-size:12px; margin-top:12px; }
-.heavy-assessment-dialog button { padding:7px 12px; color:#b3d1e1; border:1px solid #345c74; border-radius:3px; background:#102d42; cursor:pointer; font-size:12px; }
-.heavy-assessment-dialog button:disabled { opacity:.4; cursor:not-allowed; } .heavy-assessment-dialog .is-primary { background:#146079; border-color:#348da8; }
-.heavy-assessment-dialog footer { display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:14px 22px; border-top:1px solid #27465f; }
-.heavy-assessment-dialog footer span { font-size:11px; color:#6b91aa; margin-right:auto; }
-.assessment-error { color:#ff9da9; font-size:12px; } .assessment-confirm { padding:12px; background:#392d1e; border:1px solid #756044; font-size:12px; margin-top:12px; }
-.assessment-confirm button { margin:5px 8px 0 0; } .assessment-confirm p { margin:0 0 7px; }
-.pass-status-PASS { color:#60cfac !important; } .pass-status-CONDITIONAL { color:#e5c16c !important; } .pass-status-BLOCKED { color:#f08799 !important; } .pass-status-PENDING_DATA { color:#8da6b8 !important; }
+.assessment-error { color:#ff9da9; font-size:12px; margin:0; }
+.assessment-confirm { padding:12px; background:#392d1e; border:1px solid #756044; border-radius:4px; font-size:12px; }
+.assessment-confirm button { margin:5px 8px 0 0; }
+.assessment-confirm p { margin:0 0 7px; }
 .heavy-assessment-dialog :focus-visible { outline:2px solid #45d4ee; outline-offset:2px; }
 </style>
