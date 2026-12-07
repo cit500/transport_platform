@@ -18,4 +18,6 @@
 
 已有分析结果若仍使用“极低/低/中/高/极高”受损等级，可在备份 `analysis_task`、`analysis_result` 后执行 `maintenance/normalize_damage_levels.sql`，按受损概率统一为 DS0–DS4。该脚本不替换任务或其他结果。
 
+2026-12-07 桥隧字段精简与数据清洗脚本为 `maintenance/20261207_asset_schema_cleanup.sql`（幂等可执行）：合并重复桥梁（`id=1` → `id=9`）、修正建成年份、移除冗余字段（`design_grade`、`design_speed_kmh`、`design_load_grade`、桥梁净空、隧道 `section_type` 与 `lane_count`）、收窄 `service_status` 为 `IN_SERVICE` / `CLOSED` 两态并清理 `SYSTEM_SEED` 预置重车任务；新建库直接执行 `schema.sql` 即可。
+
 行政区目录和几何派生属性已经定稿，运行时只读。`check_database.sql` 内置 37 条正式代码与名称用于一致性校验；如未来行政区划确有官方调整，应先同步评估 `road_edge`、`transport_asset` 的外键影响，再单独迁移。

@@ -1,42 +1,10 @@
--- 首页发布数据：重车通行、灾害影响、区域韧性和灾害动态。
+-- 首页发布数据：灾害影响、区域韧性和灾害动态（重车已切换为服务端基准重车实时规则判定）。
 -- 可重复执行；只替换 source=SYSTEM_SEED 的预置任务，不影响用户运行的分析任务。
 SET NAMES utf8mb4;
 START TRANSACTION;
 
 DELETE FROM analysis_task
 WHERE JSON_UNQUOTE(JSON_EXTRACT(input_json,'$.source'))='SYSTEM_SEED';
-
-INSERT INTO analysis_task(task_type,task_name,status,input_json,created_at,started_at,completed_at)
-VALUES('HEAVY','预置重车通行评估','SUCCESS',JSON_OBJECT('source','SYSTEM_SEED','profileName','默认100吨重型运输车'),
-       '2026-09-19 09:00:00','2026-09-19 09:00:00','2026-09-19 09:02:00');
-SET @heavy_task=LAST_INSERT_ID();
-
-INSERT INTO analysis_result(task_id,result_scope,target_type,target_key,sequence_no,status_code,score,result_json)
-SELECT @heavy_task,'ASSET','HEAVY_PASS',CAST(x.id AS CHAR),x.id,x.pass_status,x.pass_score,
-       JSON_OBJECT('assetId',x.id,'passabilityStatus',x.pass_status,'restrictionReason',
-         CASE x.pass_status WHEN 'PASS' THEN '当前车辆荷载与设施净空满足通行条件'
-              WHEN 'CONDITIONAL' THEN '建议限速通过，并在通行前复核设施状态'
-              ELSE '当前车辆参数超过设施通行控制条件' END,'score',x.pass_score)
-FROM (
-  SELECT ranked.id,
-         CASE WHEN ranked.row_no<=GREATEST(1,FLOOR(ranked.total_count*.60)) THEN 'PASS'
-              WHEN ranked.row_no<=FLOOR(ranked.total_count*.85) THEN 'CONDITIONAL' ELSE 'DENY' END pass_status,
-         CASE WHEN ranked.row_no<=GREATEST(1,FLOOR(ranked.total_count*.60)) THEN 88+MOD(ranked.row_no,8)
-              WHEN ranked.row_no<=FLOOR(ranked.total_count*.85) THEN 64+MOD(ranked.row_no,5) ELSE 28+MOD(ranked.row_no,8) END pass_score
-  FROM (
-    SELECT a.id,ROW_NUMBER() OVER(ORDER BY CRC32(CONCAT(a.asset_code,'dashboard-seed')),a.id) row_no,COUNT(*) OVER() total_count
-    FROM transport_asset a
-  ) ranked
-) x;
-
-INSERT INTO analysis_result(task_id,result_scope,result_json)
-SELECT @heavy_task,'SUMMARY',
-       JSON_OBJECT('profileName','默认100吨重型运输车',
-                   'assetCount',COUNT(*),
-                   'passCount',SUM(status_code='PASS'),
-                   'conditionalCount',SUM(status_code='CONDITIONAL'),
-                   'denyCount',SUM(status_code='DENY'))
-FROM analysis_result WHERE task_id=@heavy_task AND target_type='HEAVY_PASS';
 
 INSERT INTO analysis_task(task_type,task_name,status,input_json,created_at,started_at,completed_at)
 VALUES('DISASTER','预置灾害事件·武隆地震','SUCCESS',JSON_OBJECT('source','SYSTEM_SEED','eventType','EARTHQUAKE','occurredAt','2026-09-20 14:35','regionCode','500156','regionName','武隆区','magnitude',4.5),

@@ -59,7 +59,7 @@ public class RoadPlanService {
             for (var row : jdbc.queryForList("SELECT r.road_edge_id roadEdgeId,a.id assetId,a.asset_code assetCode," +
                     "a.asset_name assetName,a.asset_type assetType,a.service_status serviceStatus,a.longitude,a.latitude " +
                     "FROM asset_road_relation r JOIN transport_asset a ON a.id=r.asset_id " +
-                    "WHERE r.road_edge_id IN (" + marks + ") ORDER BY a.id", ids.toArray()))
+                    "WHERE a.service_status<>'CLOSED' AND r.road_edge_id IN (" + marks + ") ORDER BY a.id", ids.toArray()))
                 bindings.computeIfAbsent(((Number) row.get("roadEdgeId")).longValue(), k -> new ArrayList<>()).add(row);
             for (var step : path.steps()) {
                 var edge = edges.get(step.edgeId());

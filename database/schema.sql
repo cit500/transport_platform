@@ -63,8 +63,6 @@ CREATE TABLE IF NOT EXISTS transport_asset (
     latitude                   DECIMAL(10,7) NULL,
     geom                       POINT SRID 4326 NULL,
     construction_year          SMALLINT      NULL,
-    design_grade               VARCHAR(50)   NULL,
-    design_speed_kmh           SMALLINT      NULL,
     baseline_condition_level   VARCHAR(30)   NULL,
     baseline_inspection_date   DATE          NULL,
     service_status             VARCHAR(20)   NOT NULL DEFAULT 'IN_SERVICE',
@@ -74,7 +72,7 @@ CREATE TABLE IF NOT EXISTS transport_asset (
     KEY idx_transport_asset_type (asset_type),
     CONSTRAINT fk_transport_asset_region FOREIGN KEY (region_code) REFERENCES region (region_code),
     CONSTRAINT ck_transport_asset_type CHECK (asset_type IN ('BRIDGE', 'TUNNEL')),
-    CONSTRAINT ck_transport_asset_status CHECK (service_status IN ('IN_SERVICE', 'MAINTENANCE', 'CLOSED'))
+    CONSTRAINT ck_transport_asset_status CHECK (service_status IN ('IN_SERVICE', 'CLOSED'))
 ) ENGINE=InnoDB COMMENT='桥梁和隧道公共信息';
 
 CREATE TABLE IF NOT EXISTS bridge_detail (
@@ -96,10 +94,7 @@ CREATE TABLE IF NOT EXISTS bridge_detail (
     bearing_count                SMALLINT      NULL,
     bearing_stiffness_kn_m       DECIMAL(14,2) NULL,
     has_restrainer               BOOLEAN       NULL,
-    design_load_grade            VARCHAR(50)   NULL,
-    design_load_ton              DECIMAL(10,2) NULL,
-    vertical_clearance_m         DECIMAL(8,2)  NULL,
-    horizontal_clearance_m       DECIMAL(8,2)  NULL,
+    design_load_ton              DECIMAL(10,2) NULL COMMENT '限载/允许通行总重（t）',
     PRIMARY KEY (asset_id),
     CONSTRAINT fk_bridge_detail_asset FOREIGN KEY (asset_id) REFERENCES transport_asset (id) ON DELETE CASCADE
 ) ENGINE=InnoDB COMMENT='桥梁专业详情';
@@ -110,7 +105,6 @@ CREATE TABLE IF NOT EXISTS tunnel_detail (
     total_length_m           DECIMAL(12,2) NULL,
     diameter_m               DECIMAL(8,2)  NULL,
     buried_depth_m           DECIMAL(10,2) NULL,
-    section_type             VARCHAR(30)   NULL,
     lining_thickness_cm      DECIMAL(8,2)  NULL,
     concrete_strength_mpa    DECIMAL(10,2) NULL,
     steel_strength_mpa       DECIMAL(10,2) NULL,
@@ -120,7 +114,6 @@ CREATE TABLE IF NOT EXISTS tunnel_detail (
     site_category            VARCHAR(20)   NULL,
     vertical_clearance_m     DECIMAL(8,2)  NULL,
     horizontal_clearance_m   DECIMAL(8,2)  NULL,
-    lane_count               SMALLINT      NULL,
     PRIMARY KEY (asset_id),
     CONSTRAINT fk_tunnel_detail_asset FOREIGN KEY (asset_id) REFERENCES transport_asset (id) ON DELETE CASCADE
 ) ENGINE=InnoDB COMMENT='隧道专业详情';

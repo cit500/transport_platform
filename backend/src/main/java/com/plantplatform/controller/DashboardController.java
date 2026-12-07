@@ -95,7 +95,7 @@ public class DashboardController {
             SELECT a.id,a.asset_code,a.asset_name,a.asset_type,a.region_code,a.longitude,a.latitude,
                    a.service_status,COUNT(ar.road_edge_id) binding_count
             FROM transport_asset a LEFT JOIN asset_road_relation ar ON ar.asset_id=a.id
-            WHERE a.longitude IS NOT NULL AND a.latitude IS NOT NULL
+            WHERE a.service_status<>'CLOSED' AND a.longitude IS NOT NULL AND a.latitude IS NOT NULL
             GROUP BY a.id,a.asset_code,a.asset_name,a.asset_type,a.region_code,a.longitude,a.latitude,a.service_status
             ORDER BY a.asset_type,a.asset_code
             """, (rs, rowNum) -> {

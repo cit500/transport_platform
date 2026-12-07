@@ -128,11 +128,14 @@ public class AdminService {
         List<Map<String,Object>> content=jdbc.queryForList("""
             SELECT a.id,a.asset_code assetCode,a.asset_name assetName,a.asset_type assetType,
                    a.region_code regionCode,r.region_name regionName,a.longitude,a.latitude,
-                   a.construction_year constructionYear,a.design_grade designGrade,
+                   a.construction_year constructionYear,
                    a.service_status serviceStatus,COUNT(ar.road_edge_id) bindingCount,
                    MAX(CASE WHEN ar.relation_type='PRIMARY' THEN e.id END) roadEdgeId,
                    MAX(CASE WHEN ar.relation_type='PRIMARY' THEN e.road_name END) roadName,
-                   MAX(CASE WHEN ar.relation_type='PRIMARY' THEN e.road_ref END) roadRef
+                   MAX(CASE WHEN ar.relation_type='PRIMARY' THEN e.road_ref END) roadRef,
+                   MAX(CASE WHEN ar.relation_type='PRIMARY' THEN e.road_class END) roadClass,
+                   MAX(CASE WHEN ar.relation_type='PRIMARY' THEN e.design_speed_kmh END) designSpeedKmh,
+                   MAX(CASE WHEN ar.relation_type='PRIMARY' THEN e.lane_count END) laneCount
             FROM transport_asset a LEFT JOIN region r ON r.region_code=a.region_code
             LEFT JOIN asset_road_relation ar ON ar.asset_id=a.id
             LEFT JOIN road_edge e ON e.id=ar.road_edge_id
@@ -144,21 +147,29 @@ public class AdminService {
         Map<String,Object> result=queryOne("""
             SELECT a.id,a.asset_code assetCode,a.asset_name assetName,a.asset_type assetType,
                    a.region_code regionCode,r.region_name regionName,a.longitude,a.latitude,
-                   a.construction_year constructionYear,a.design_grade designGrade,a.design_speed_kmh designSpeedKmh,
+                   a.construction_year constructionYear,
                    a.baseline_condition_level baselineConditionLevel,a.baseline_inspection_date baselineInspectionDate,
                    a.service_status serviceStatus
             FROM transport_asset a LEFT JOIN region r ON r.region_code=a.region_code WHERE a.id=?
             """,id);
         String table="BRIDGE".equals(result.get("assetType"))?"bridge_detail":"tunnel_detail";
         result.put("detail",optionalOne("SELECT * FROM "+table+" WHERE asset_id=?",id));
-        result.put("roads",jdbc.queryForList("""
+        List<Map<String,Object>> roads=jdbc.queryForList("""
             SELECT e.id roadEdgeId,e.road_name roadName,e.road_ref roadRef,e.road_class roadClass,
+                   e.design_speed_kmh designSpeedKmh,e.lane_count laneCount,
                    e.region_code regionCode,r.region_name regionName,e.length_m lengthM,ar.relation_type relationType,
                    ar.sequence_no sequenceNo,ar.direction,ar.start_chainage startChainage,ar.end_chainage endChainage
             FROM asset_road_relation ar JOIN road_edge e ON e.id=ar.road_edge_id
             JOIN region r ON r.region_code=e.region_code
             WHERE ar.asset_id=? ORDER BY COALESCE(ar.sequence_no,32767),e.id
-            """,id));
+            """,id);
+        if(!roads.isEmpty()){
+            Map<String,Object> primary=roads.get(0);
+            result.put("roadClass",primary.get("roadClass"));
+            result.put("designSpeedKmh",primary.get("designSpeedKmh"));
+            result.put("laneCount",primary.get("laneCount"));
+        }
+        result.put("roads",roads);
         return result;
     }
 
@@ -169,7 +180,7 @@ public class AdminService {
         Map<String,Object> existing=id==null?null:queryOne("SELECT asset_code assetCode,asset_type assetType FROM transport_asset WHERE id=?",id);
         String code=id==null||!type.equals(existing.get("assetType"))?nextAssetCode(type):text(existing.get("assetCode"));
         String status=defaultText(body.get("serviceStatus"),"IN_SERVICE");
-        if(!List.of("IN_SERVICE","MAINTENANCE","CLOSED").contains(status))bad("服务状态不合法");
+        if(!List.of("IN_SERVICE","CLOSED").contains(status))bad("服务状态只能是 IN_SERVICE 或 CLOSED");
         List<Long> roadEdgeIds=roadIds(body.get("roadEdgeIds"));
         if(roadEdgeIds.isEmpty())bad("至少绑定一条路网边");
         String marks=String.join(",",roadEdgeIds.stream().map(value->"?").toList());
@@ -192,23 +203,23 @@ public class AdminService {
         longitude=longitude.divide(BigDecimal.valueOf(roadEdgeIds.size()),7,RoundingMode.HALF_UP);
         latitude=latitude.divide(BigDecimal.valueOf(roadEdgeIds.size()),7,RoundingMode.HALF_UP);
         Object[] values={code,name,type,regionCode,longitude,latitude,
-            integer(body.get("constructionYear")),text(body.get("designGrade")),integer(body.get("designSpeedKmh")),
+            integer(body.get("constructionYear")),
             text(body.get("baselineConditionLevel")),date(body.get("baselineInspectionDate")),status};
         if(id==null){
             KeyHolder key=new GeneratedKeyHolder();
             jdbc.update(c->{PreparedStatement ps=c.prepareStatement("""
                 INSERT INTO transport_asset(asset_code,asset_name,asset_type,region_code,longitude,latitude,geom,
-                  construction_year,design_grade,design_speed_kmh,baseline_condition_level,baseline_inspection_date,service_status)
-                VALUES(?,?,?,?,?,?,CASE WHEN ? IS NULL OR ? IS NULL THEN NULL ELSE ST_SRID(Point(?,?),4326) END,?,?,?,?,?,?)
+                  construction_year,baseline_condition_level,baseline_inspection_date,service_status)
+                VALUES(?,?,?,?,?,?,CASE WHEN ? IS NULL OR ? IS NULL THEN NULL ELSE ST_SRID(Point(?,?),4326) END,?,?,?,?)
                 """,Statement.RETURN_GENERATED_KEYS);
-                bind(ps,values[0],values[1],values[2],values[3],values[4],values[5],values[4],values[5],values[4],values[5],values[6],values[7],values[8],values[9],values[10],values[11]);return ps;},key);
+                bind(ps,values[0],values[1],values[2],values[3],values[4],values[5],values[4],values[5],values[4],values[5],values[6],values[7],values[8],values[9]);return ps;},key);
             id=Objects.requireNonNull(key.getKey()).longValue();
         }else{
             if(jdbc.update("""
                 UPDATE transport_asset SET asset_code=?,asset_name=?,asset_type=?,region_code=?,longitude=?,latitude=?,
                   geom=CASE WHEN ? IS NULL OR ? IS NULL THEN NULL ELSE ST_SRID(Point(?,?),4326) END,
-                  construction_year=?,design_grade=?,design_speed_kmh=?,baseline_condition_level=?,baseline_inspection_date=?,service_status=? WHERE id=?
-                """,values[0],values[1],values[2],values[3],values[4],values[5],values[4],values[5],values[4],values[5],values[6],values[7],values[8],values[9],values[10],values[11],id)==0)notFound();
+                  construction_year=?,baseline_condition_level=?,baseline_inspection_date=?,service_status=? WHERE id=?
+                """,values[0],values[1],values[2],values[3],values[4],values[5],values[4],values[5],values[4],values[5],values[6],values[7],values[8],values[9],id)==0)notFound();
         }
         saveDetail(id,type,map(body.get("detail")));
         replaceRoads(id,roadEdgeIds);
@@ -234,8 +245,8 @@ public class AdminService {
                 INSERT INTO bridge_detail(asset_id,bridge_type,total_length_m,deck_width_m,span_count,max_span_m,
                   pier_count,representative_pier_height_m,pier_section_type,pier_section_width_m,pier_section_height_m,
                   concrete_strength_mpa,steel_strength_mpa,reinforcement_ratio,bearing_type,bearing_count,
-                  bearing_stiffness_kn_m,has_restrainer,design_load_grade,design_load_ton,vertical_clearance_m,horizontal_clearance_m)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  bearing_stiffness_kn_m,has_restrainer,design_load_ton)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,assetId,text(detail.get("bridge_type")),decimal(detail.get("total_length_m")),decimal(detail.get("deck_width_m")),
                 integer(detail.get("span_count")),decimal(detail.get("max_span_m")),integer(detail.get("pier_count")),
                 decimal(detail.get("representative_pier_height_m")),text(detail.get("pier_section_type")),
@@ -243,20 +254,19 @@ public class AdminService {
                 decimal(detail.get("concrete_strength_mpa")),decimal(detail.get("steel_strength_mpa")),
                 decimal(detail.get("reinforcement_ratio")),text(detail.get("bearing_type")),integer(detail.get("bearing_count")),
                 decimal(detail.get("bearing_stiffness_kn_m")),bool(detail.get("has_restrainer")),
-                text(detail.get("design_load_grade")),decimal(detail.get("design_load_ton")),
-                decimal(detail.get("vertical_clearance_m")),decimal(detail.get("horizontal_clearance_m")));
+                decimal(detail.get("design_load_ton")));
         }else{
             jdbc.update("""
-                INSERT INTO tunnel_detail(asset_id,tunnel_type,total_length_m,diameter_m,buried_depth_m,section_type,
+                INSERT INTO tunnel_detail(asset_id,tunnel_type,total_length_m,diameter_m,buried_depth_m,
                   lining_thickness_cm,concrete_strength_mpa,steel_strength_mpa,elastic_modulus_gpa,surrounding_rock_grade,
-                  groundwater_level,site_category,vertical_clearance_m,horizontal_clearance_m,lane_count)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  groundwater_level,site_category,vertical_clearance_m,horizontal_clearance_m)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,assetId,text(detail.get("tunnel_type")),decimal(detail.get("total_length_m")),decimal(detail.get("diameter_m")),
-                decimal(detail.get("buried_depth_m")),text(detail.get("section_type")),decimal(detail.get("lining_thickness_cm")),
+                decimal(detail.get("buried_depth_m")),decimal(detail.get("lining_thickness_cm")),
                 decimal(detail.get("concrete_strength_mpa")),decimal(detail.get("steel_strength_mpa")),
                 decimal(detail.get("elastic_modulus_gpa")),text(detail.get("surrounding_rock_grade")),
                 text(detail.get("groundwater_level")),text(detail.get("site_category")),
-                decimal(detail.get("vertical_clearance_m")),decimal(detail.get("horizontal_clearance_m")),integer(detail.get("lane_count")));
+                decimal(detail.get("vertical_clearance_m")),decimal(detail.get("horizontal_clearance_m")));
         }
     }
 
