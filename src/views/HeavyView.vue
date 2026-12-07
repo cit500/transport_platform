@@ -6,6 +6,8 @@ import TransportMap from '../components/TransportMap.vue';
 import MapLayerControl from '../components/MapLayerControl.vue';
 import VehicleProfileDialog from '../components/VehicleProfileDialog.vue';
 import HeavyAssessmentDialog from '../components/HeavyAssessmentDialog.vue';
+import MapAssetCard from '../components/MapAssetCard.vue';
+import AssetDetailModal from '../components/AssetDetailModal.vue';
 import { useMapPanelResize } from '../composables/useMapPanelResize.js';
 import { useVehicleProfiles } from '../composables/useVehicleProfiles.js';
 import { api } from '../services/api.js';
@@ -27,6 +29,7 @@ const statusFilter = ref('ALL');
 const { profiles, selectedId:vehicleProfileId, selectedProfile:vehicle, error:vehicleError, save:saveVehicleProfile } = useVehicleProfiles();
 const vehicleDialogOpen = ref(false);
 const assessmentDialogOpen = ref(false), assessmentAsset = ref(null), assessments = ref({});
+const cardAssetId = ref(null), detailAssetId = ref(null);
 const assessmentTab = ref('overview');
 const newScenarioId = () => 'route-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,12);
 const scenarioId = ref(newScenarioId());
@@ -37,7 +40,10 @@ function effectiveStatus(asset) { return assessmentOf(asset)?.effectiveStatus ||
 function sourceLabel(asset) { const item=assessmentOf(asset); return !item?'尚未评估':item.source==='MANUAL_SIMULATION'?'人工调整 · 模拟':'随机模拟'; }
 function openAssessment(asset) {
     if(loading.value)return;
-    selectedAsset.value=asset.id; assessmentTab.value='detail'; assessmentAsset.value=asset; assessmentDialogOpen.value=true;
+    const id = asset.id ?? asset.assetId;
+    const normalized = routeAssets.value.find(a => String(a.id) === String(id)) || { ...asset, id };
+    selectedAsset.value=id; cardAssetId.value=id; detailAssetId.value=null; assessmentTab.value='detail';
+    assessmentAsset.value=normalized; assessmentDialogOpen.value=true;
 }
 function saveAssessment(saved) {
     assessments.value={...assessments.value,[String(saved.assetId)]:saved};
@@ -64,6 +70,8 @@ const routeAssets = computed(() => (result.value?.assets || []).map(a => ({
     ...a, latitude: a.focusLatitude, longitude: a.focusLongitude, status: effectiveStatus(a),
     statusLabel:statusLabel(effectiveStatus(a)), assessmentSourceLabel:sourceLabel(a)
 })));
+const cardAsset = computed(() => routeAssets.value.find(a => String(a.id) === String(cardAssetId.value)) || null);
+const detailHeavyAssessment = computed(() => detailAssetId.value == null ? null : (assessments.value[String(detailAssetId.value)] || null));
 const format = (value, digits = 0) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits });
 const groups = computed(() => [
     { name: '沿线桥梁', type: 'BRIDGE', items: filteredAssets.value.filter(a => a.assetType === 'BRIDGE') },
@@ -81,13 +89,14 @@ const endpoints = computed(() => ['origin', 'destination'].filter(validPoint).ma
 const canPlan = computed(() => validPoint('origin') && validPoint('destination'));
 function addLog(text) { logs.value.unshift({ id: Date.now() + Math.random(), time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), text }); logs.value = logs.value.slice(0, 30); }
 function clearResult() {
-    result.value=null; error.value=''; selectedAsset.value=null; statusFilter.value='ALL';
+    result.value=null; error.value=''; selectedAsset.value=null; cardAssetId.value=null; detailAssetId.value=null; statusFilter.value='ALL';
     assessmentDialogOpen.value=false; mapRef.value?.drawRoutes([]);
 }
 watch(() => Object.values(form), clearResult, { flush: 'sync' });
 function togglePick(target) { if (!loading.value) pickMode.value = pickMode.value === target ? '' : target; }
 function onMapClick(point) {
-    if (!pickMode.value || loading.value) return;
+    if (loading.value) return;
+    if (!pickMode.value) { cardAssetId.value = null; return; }
     const prefix = pickMode.value;
     form[prefix + 'Longitude'] = Number(point.longitude.toFixed(7));
     form[prefix + 'Latitude'] = Number(point.latitude.toFixed(7));
@@ -130,7 +139,7 @@ async function run() {
     } catch (e) { error.value = e.message; addLog('规划失败：' + e.message); }
     finally { loading.value = false; }
 }
-function focusAsset(asset) { selectedAsset.value=asset.id; assessmentTab.value='detail'; mapRef.value?.focusGently(asset.focusLatitude, asset.focusLongitude); }
+function focusAsset(asset) { const id = asset.id ?? asset.assetId; selectedAsset.value=id; cardAssetId.value=id; assessmentTab.value='detail'; mapRef.value?.focusGently(asset.focusLatitude, asset.focusLongitude); }
 function setOverlay(name, checked) { layers[name]=checked; if(name!=='labels') mapRef.value?.toggleLayer(name,checked); }
 function setBase(value) { base.value = value; mapRef.value?.setBase(value); }
 async function loadMap() {
@@ -180,7 +189,8 @@ onMounted(loadMap);
         <div v-if="pickMode" class="route-pick-banner" role="status">点击地图选择{{ pickMode==='origin'?'起点':'终点' }}<button @click="pickMode=''">取消</button></div>
         <div v-if="mapError" class="route-map-error">{{ mapError }} <button @click="loadMap">重试</button></div>
         <div class="heavy-map-caption"><span class="pulse-dot"></span>{{ result ? result.message : '请选择起终点 · 路线将叠加显示在背景路网上' }}</div>
-        <div class="route-map-legend"><span><i class="route-line-key"></i>最短路径</span><span><i class="route-snap-key"></i>节点匹配连接</span><span>设施状态仅为模拟</span></div>
+        <div class="route-map-legend"><span><i class="route-line-key"></i>最短路径</span><span><i class="route-snap-key"></i>节点匹配连接</span><span>设施状态由规则实时判定</span></div>
+        <MapAssetCard :asset="cardAsset" :status="cardAsset ? effectiveStatus(cardAsset) : 'PENDING_DATA'" :subtitle="cardAsset ? sourceLabel(cardAsset) : ''" evaluate-label="通行评估" @detail="detailAssetId = cardAsset.id" @evaluate="openAssessment(cardAsset)" @close="cardAssetId = null" />
       </section>
       <div class="disaster-y-resizer route-y-resizer" role="separator" aria-label="调整地图与底部面板高度" aria-orientation="horizontal" tabindex="0"
            :aria-valuenow="Math.round(bottomHeight)" :aria-valuemin="120" :aria-valuemax="Math.round(maxHeight)"
@@ -233,5 +243,6 @@ onMounted(loadMap);
   </main>
   <VehicleProfileDialog :open="vehicleDialogOpen" :profile="vehicle" :error="vehicleError" @close="vehicleDialogOpen=false" @save="saveVehicle" />
   <HeavyAssessmentDialog :open="assessmentDialogOpen" :asset="assessmentAsset" :vehicle="vehicle" :scenario-id="scenarioId" :saved="assessmentAsset?assessments[String(assessmentAsset.id)]:null" @close="assessmentDialogOpen=false" @saved="saveAssessment" @invalidated="invalidateAssessment" />
+  <AssetDetailModal :asset-id="detailAssetId" mode="heavy" :heavy-assessment="detailHeavyAssessment" :show-evaluate-action="true" @evaluate="openAssessment($event)" @close="detailAssetId=null" />
 </div>
 </template>

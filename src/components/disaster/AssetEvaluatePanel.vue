@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
+import { passabilityLabel } from '../../constants/assetDictionary.js';
 
 const props = defineProps({
     assetType: { type: String, required: true },
@@ -62,10 +63,7 @@ function remove(id) {
 
 function selectRow(row) {
     emit('select', row.id);
-    emit('inspect', row.id);
 }
-
-const PASS_TEXT = { PASS: '完全通行', CONDITIONAL: '条件通行', BLOCKED: '禁止通行', PENDING_DATA: '待补数据' };
 </script>
 
 <template>
@@ -94,7 +92,8 @@ const PASS_TEXT = { PASS: '完全通行', CONDITIONAL: '条件通行', BLOCKED: 
                 </span>
             </div>
             <div class="asset-selected-side">
-                <span v-if="row.assessed" class="asset-pass-text">{{ PASS_TEXT[row.assessed.passabilityStatus] }}</span>
+                <span v-if="row.assessed" class="asset-pass-text">{{ passabilityLabel(row.assessed.passabilityStatus) }}</span>
+                <button class="asset-inspect-button" title="查看设施详情" @click.stop="emit('inspect', row.id)">ⓘ</button>
                 <button class="asset-remove-button" title="移出评估" @click.stop="remove(row.id)">✕</button>
             </div>
         </div>

@@ -9,8 +9,8 @@ import { useMapPanelResize } from '../composables/useMapPanelResize.js';
 import HazardSourcePanel from '../components/disaster/HazardSourcePanel.vue';
 import AssetEvaluatePanel from '../components/disaster/AssetEvaluatePanel.vue';
 import RiskDetailPanel from '../components/disaster/RiskDetailPanel.vue';
-import AssetDetailModal from '../components/disaster/AssetDetailModal.vue';
-import AssetInfoModal from '../components/disaster/AssetInfoModal.vue';
+import AssetDetailModal from '../components/AssetDetailModal.vue';
+import MapAssetCard from '../components/MapAssetCard.vue';
 import FragilityCurveChart from '../components/disaster/FragilityCurveChart.vue';
 import { api } from '../services/api.js';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
@@ -38,8 +38,8 @@ const bridgeLoading = ref(false);
 const tunnelLoading = ref(false);
 
 const selectedAssetId = ref(null);
-const detailAsset = ref(null);
-const infoAssetId = ref(null);
+const modalAssetId = ref(null);
+const cardAssetId = ref(null);
 const curves = ref([]);
 const curveModel = ref(null);
 const bottom = ref('result');
@@ -92,12 +92,19 @@ const selectedAsset = computed(() =>
     mergedAssets.value.find((a) => Number(a.assetId) === Number(selectedAssetId.value)) || null);
 const currentIm = computed(() => selectedAsset.value?.imValue ?? null);
 
-// ------------------------------------------------------------------ 设施信息弹窗
-const infoAssetResult = computed(() =>
-    mergedAssets.value.find((a) => Number(a.assetId) === Number(infoAssetId.value)) || null);
-const infoModelHint = computed(() => {
-    const assetType = infoAssetResult.value?.assetType
-        || (bootstrap.assets || []).find((a) => Number(a.assetId) === Number(infoAssetId.value))?.assetType;
+// ------------------------------------------------------------------ 地图浮卡与详情弹窗
+const cardAsset = computed(() => {
+    if (cardAssetId.value == null) return null;
+    const base = (bootstrap.assets || []).find((a) => Number(a.assetId) === Number(cardAssetId.value));
+    const res = mergedAssets.value.find((a) => Number(a.assetId) === Number(cardAssetId.value));
+    if (!base && !res) return null;
+    return { ...(base || {}), ...(res || {}), id: Number(cardAssetId.value), assetId: Number(cardAssetId.value) };
+});
+const modalAssetResult = computed(() =>
+    mergedAssets.value.find((a) => Number(a.assetId) === Number(modalAssetId.value)) || null);
+const modalModelHint = computed(() => {
+    const assetType = modalAssetResult.value?.assetType
+        || (bootstrap.assets || []).find((a) => Number(a.assetId) === Number(modalAssetId.value))?.assetType;
     const list = bootstrap.models?.[mode.value] || [];
     const hit = list.find((m) => m.asset_type === assetType) || list[0];
     if (!hit) return '';
@@ -105,9 +112,10 @@ const infoModelHint = computed(() => {
         hit.status === 'PLATFORM_DEFAULT' ? '平台预设待标定' : hit.status}）`;
 });
 
-function inspectAsset(id) {
+function inspectAsset(target) {
+    const id = typeof target === 'object' ? (target?.assetId ?? target?.id) : target;
     if (id == null) return;
-    infoAssetId.value = Number(id);
+    modalAssetId.value = Number(id);
 }
 
 const mergedSummary = computed(() => {
@@ -219,13 +227,38 @@ function addLog(text) {
 
 // ------------------------------------------------------------------ 地图交互
 
+function focusAndShowCard(target) {
+    const id = typeof target === 'object' ? Number(target?.assetId ?? target?.id) : Number(target);
+    if (!Number.isFinite(id)) return;
+    cardAssetId.value = id;
+    if (mergedAssets.value.some((a) => Number(a.assetId) === id)) {
+        selectedAssetId.value = id;
+    }
+    const base = (bootstrap.assets || []).find((a) => Number(a.assetId) === id)
+        || (typeof target === 'object' ? target : null);
+    if (base?.latitude != null && base?.longitude != null) {
+        mapRef.value?.focusGently(base.latitude, base.longitude);
+    }
+}
+
+function evaluateFromCard(asset) {
+    const id = Number(asset?.assetId ?? asset?.id);
+    const type = asset?.assetType;
+    if (!Number.isFinite(id) || !['BRIDGE', 'TUNNEL'].includes(type)) return;
+    const target = type === 'BRIDGE' ? bridgeSelected : tunnelSelected;
+    if (!target.value.includes(id)) target.value = [...target.value, id];
+    runEvaluate(type);
+}
+
 function onMapClick(point) {
     if (pickMode.value === 'epicenter') {
         form.longitude = Number(point.longitude.toFixed(4));
         form.latitude = Number(point.latitude.toFixed(4));
         pickMode.value = '';
         addLog(`已选取${hazardLabel.value}源：${form.longitude}, ${form.latitude}`);
+        return;
     }
+    if (!pickMode.value) cardAssetId.value = null;
 }
 
 function onAssetClick(asset) {
@@ -241,17 +274,11 @@ function onAssetClick(asset) {
         pickMode.value = '';
         return;
     }
-    if (mergedAssets.value.some((a) => Number(a.assetId) === Number(asset.assetId ?? asset.id))) {
-        selectedAssetId.value = Number(asset.assetId ?? asset.id);
-    }
-    // 地图上点击设施图标：选中并弹出设施信息（基础信息 + 本次评估所用模型）
-    inspectAsset(asset.assetId ?? asset.id);
+    focusAndShowCard(asset);
 }
 
 function selectFromPanel(id) {
-    if (mergedAssets.value.some((a) => Number(a.assetId) === Number(id))) {
-        selectedAssetId.value = Number(id);
-    }
+    focusAndShowCard(id);
 }
 
 // ------------------------------------------------------------------ 评估
@@ -393,8 +420,8 @@ function resetWorkspace() {
     bridgeResult.value = null;
     tunnelResult.value = null;
     selectedAssetId.value = null;
-    detailAsset.value = null;
-    infoAssetId.value = null;
+    modalAssetId.value = null;
+    cardAssetId.value = null;
     curves.value = [];
     curveModel.value = null;
     pickMode.value = '';
@@ -488,6 +515,14 @@ onMounted(async () => {
                         : '在地图上点击隧道标记加入评估' }}
                     <button class="text-action" @click="pickMode = ''">取消</button>
                 </div>
+                <MapAssetCard :asset="cardAsset"
+                              :status="cardAsset?.passabilityStatus || 'PENDING_DATA'"
+                              :subtitle="cardAsset?.damageState ? `${cardAsset.damageState} · IM ${cardAsset.imValue ?? '--'}` : '尚未评估'"
+                              :evaluate-label="`${hazardLabel}评估`"
+                              :evaluating="cardAsset?.assetType === 'TUNNEL' ? tunnelLoading : bridgeLoading"
+                              @detail="inspectAsset(cardAsset)"
+                              @evaluate="evaluateFromCard(cardAsset)"
+                              @close="cardAssetId = null" />
             </section>
 
             <div class="disaster-y-resizer" role="separator" aria-label="调整地图与指标栏高度" aria-orientation="horizontal" tabindex="0"
@@ -575,15 +610,18 @@ onMounted(async () => {
 
             <RiskDetailPanel :assets="mergedAssets" :selected-asset-id="selectedAssetId"
                              :hazard-label="hazardLabel"
-                             @select="selectedAssetId = Number($event.assetId)"
-                             @inspect="detailAsset = $event" />
+                             @select="focusAndShowCard($event)"
+                             @inspect="inspectAsset($event)" />
         </aside>
     </main>
 
-    <AssetDetailModal :asset="detailAsset" :hazard-label="hazardLabel" @close="detailAsset = null" />
-
-    <AssetInfoModal :asset-id="infoAssetId" :result="infoAssetResult" :hazard-label="hazardLabel"
-                    :model-hint="infoModelHint" @close="infoAssetId = null" />
+    <AssetDetailModal :asset-id="modalAssetId" mode="disaster"
+                      :disaster-result="modalAssetResult"
+                      :hazard-label="hazardLabel"
+                      :model-hint="modalModelHint"
+                      :show-evaluate-action="true"
+                      @evaluate="evaluateFromCard($event); modalAssetId = null"
+                      @close="modalAssetId = null" />
 
     <Teleport to="body">
         <div v-if="saveDialog.open" class="save-task-overlay" @click.self="closeSave">

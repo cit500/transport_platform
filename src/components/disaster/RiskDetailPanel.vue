@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue';
+import { DS_COLORS, passabilityLabel } from '../../constants/assetDictionary.js';
 
 const props = defineProps({
     assets: { type: Array, default: () => [] },
@@ -7,9 +8,6 @@ const props = defineProps({
     hazardLabel: { type: String, default: '灾害' }
 });
 const emit = defineEmits(['select', 'inspect']);
-
-const DS_COLORS = ['#829BAA', '#668AA0', '#52768F', '#405D79', '#314760'];
-const PASS_TEXT = { PASS: '完全通行', CONDITIONAL: '条件通行', BLOCKED: '禁止通行', PENDING_DATA: '待补数据' };
 
 const visible = computed(() => props.assets || []);
 
@@ -37,7 +35,7 @@ function segments(asset) {
             <p class="ds-meta">
                 IM {{ asset.imValue ?? '--' }}
                 <span v-if="asset.extrapolated" class="extrapolated-tag">外推</span>
-                · {{ PASS_TEXT[asset.passabilityStatus] || asset.passabilityStatus }}
+                · {{ passabilityLabel(asset.passabilityStatus) }}
                 <button class="asset-inspect-button" title="查看完整评估详情"
                         @click.stop="emit('inspect', asset)">ⓘ</button>
             </p>

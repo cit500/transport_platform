@@ -2,6 +2,14 @@
 import { computed, reactive, ref, watch, onMounted } from 'vue';
 import PlatformHeader from '../components/PlatformHeader.vue';
 import { adminApi } from '../services/api.js';
+import {
+    BRIDGE_PRIMARY_FIELDS,
+    BRIDGE_SECONDARY_FIELDS,
+    TUNNEL_PRIMARY_FIELDS,
+    TUNNEL_SECONDARY_FIELDS,
+    assetTypeLabel as dictAssetTypeLabel,
+    serviceStatusLabel
+} from '../constants/assetDictionary.js';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
 
 const platform = usePlatformStore();
@@ -38,29 +46,9 @@ const tabs = [
     { key: 'analysis-tasks', icon: '▤', name: '分析任务' }
 ];
 
-const bridgeFields = [
-    ['bridge_type','桥梁类型','text'],['total_length_m','全长（m）','number'],['deck_width_m','桥面宽度（m）','number'],
-    ['span_count','跨数','number'],['max_span_m','最大跨径（m）','number'],['pier_count','桥墩数量','number'],
-    ['representative_pier_height_m','代表墩高（m）','number'],['pier_section_type','桥墩截面类型','text'],
-    ['pier_section_width_m','桥墩截面宽（m）','number'],['pier_section_height_m','桥墩截面高（m）','number'],
-    ['concrete_strength_mpa','混凝土强度（MPa）','number'],['steel_strength_mpa','钢材强度（MPa）','number'],
-    ['reinforcement_ratio','配筋率','number'],['bearing_type','支座类型','text'],['bearing_count','支座数量','number'],
-    ['bearing_stiffness_kn_m','支座刚度（kN/m）','number'],['has_restrainer','是否有防落梁装置','boolean'],
-    ['design_load_grade','设计荷载等级','text'],['design_load_ton','设计荷载（t）','number'],
-    ['vertical_clearance_m','垂直净空（m）','number'],['horizontal_clearance_m','水平净空（m）','number']
-];
-
-const tunnelFields = [
-    ['tunnel_type','隧道类型','text'],['total_length_m','全长（m）','number'],['diameter_m','洞径（m）','number'],
-    ['buried_depth_m','埋深（m）','number'],['section_type','断面类型','text'],['lining_thickness_cm','衬砌厚度（cm）','number'],
-    ['concrete_strength_mpa','混凝土强度（MPa）','number'],['steel_strength_mpa','钢材强度（MPa）','number'],
-    ['elastic_modulus_gpa','弹性模量（GPa）','number'],['surrounding_rock_grade','围岩等级','text'],
-    ['groundwater_level','地下水等级','text'],['site_category','场地类别','text'],
-    ['vertical_clearance_m','垂直净空（m）','number'],['horizontal_clearance_m','水平净空（m）','number'],['lane_count','车道数','number']
-];
-
 const activeTab = computed(() => tabs.find((item) => item.key === tab.value));
-const detailFields = computed(() => editor.assetType === 'TUNNEL' ? tunnelFields : bridgeFields);
+const primaryDetailFields = computed(() => editor.assetType === 'TUNNEL' ? TUNNEL_PRIMARY_FIELDS : BRIDGE_PRIMARY_FIELDS);
+const secondaryDetailFields = computed(() => editor.assetType === 'TUNNEL' ? TUNNEL_SECONDARY_FIELDS : BRIDGE_SECONDARY_FIELDS);
 const availableRoadOptions = computed(() => roadOptions.value.filter((road) =>
     !selectedRoads.value.some((selected) => Number(selected.roadEdgeId || selected.id) === Number(road.id))
     && (!road.boundAssetId || Number(road.boundAssetId) === Number(editor.id))
@@ -81,7 +69,7 @@ function format(value, digits = 0) {
     return Number.isFinite(number) ? number.toLocaleString('zh-CN', { maximumFractionDigits: digits }) : '—';
 }
 function label(value) { return value == null || value === '' ? '—' : String(value); }
-function assetTypeLabel(value) { return value === 'BRIDGE' ? '桥梁' : value === 'TUNNEL' ? '隧道' : value; }
+function assetTypeLabel(value) { return dictAssetTypeLabel(value); }
 function taskTypeLabel(value) { return ({ HEAVY:'重车通行', DISASTER:'灾害影响', RESILIENCE:'区域韧性', OTHER:'其他' })[value] || value; }
 function taskStatusLabel(value) { return ({ SUCCESS:'已完成', RUNNING:'运行中', PENDING:'待运行', FAILED:'失败' })[value] || value; }
 function dateTime(value) { return value ? String(value).replace('T',' ').slice(0,19) : '—'; }
@@ -89,7 +77,9 @@ function parseJson(value) { try { return typeof value === 'string' ? JSON.parse(
 function prettyJson(value) { try { return JSON.stringify(parseJson(value),null,2); } catch { return String(value || ''); } }
 function resultDescription(item) {
     const details = parseJson(item.resultJson);
-    if (item.targetType === 'HEAVY_PASS') return details.restrictionReason || '—';
+    if (['HEAVY_PASS', 'HEAVY_RULE', 'HEAVY_SIMULATION'].includes(item.targetType)) {
+        return details.restrictionReason || details.overrideReason || details.explanation || '—';
+    }
     if (item.targetType === 'DISASTER_DAMAGE') return `受损概率 ${format(details.damageProbability ?? item.score,1)}%`;
     if (item.targetType === 'RESILIENCE') return `连通度 ${format(details.connectivityScore,1)} · 恢复能力 ${format(details.recoveryCapacity,1)}`;
     return '—';
@@ -274,7 +264,7 @@ onMounted(load);
                         <template v-else-if="tab==='road-nodes'"><tr v-for="item in rows" :key="item.id"><td class="dm-code">#{{ item.id }}</td><td>{{ label(item.streetCount) }}</td><td>{{ format(item.longitude,7) }}</td><td>{{ format(item.latitude,7) }}</td><td><span class="dm-badge dm-badge-readonly">数据导入</span></td></tr></template>
                         <template v-else-if="tab==='roads'"><tr v-for="item in rows" :key="item.id"><td><strong>#{{ item.id }} · {{ item.roadName||'未命名道路' }}</strong><small>{{ item.roadRef||'无道路编号' }}</small></td><td>{{ item.regionName }}</td><td><span class="dm-badge">{{ item.roadClass }}</span></td><td><strong>{{ item.fromNodeId }} → {{ item.toNodeId }}</strong><small>{{ format(Number(item.lengthM)/1000,3) }} km</small></td><td>{{ item.laneCount||'—' }} 车道 · {{ item.designSpeedKmh||'—' }} km/h</td></tr></template>
                         <template v-else-if="tab==='analysis-tasks'"><tr v-for="item in rows" :key="item.id"><td><strong>{{ item.taskName }}</strong><small>{{ item.taskCode }}{{ item.source==='SYSTEM_SEED'?' · 预置任务':'' }}</small></td><td><span class="dm-badge">{{ taskTypeLabel(item.taskType) }}</span></td><td><span class="dm-badge" :class="item.status==='SUCCESS'?'dm-badge-editable':''">{{ taskStatusLabel(item.status) }}</span></td><td>{{ dateTime(item.createdAt) }}</td><td><strong>{{ format(item.resultCount) }} 条</strong><small>设施 {{ format(item.assetCount) }} · 区域 {{ format(item.regionCount) }}</small></td><td><button class="dm-link" @click="openTaskDetail(item)">查看结果</button><button class="dm-link dm-link-danger" :disabled="taskDeletingId===item.id" @click="deleteAnalysisTask(item)">删除</button></td></tr></template>
-                        <template v-else><tr v-for="item in rows" :key="item.id"><td><strong>{{ item.assetName }}</strong><small>{{ item.assetCode }} · #{{ item.id }}</small></td><td><span class="dm-badge">{{ assetTypeLabel(item.assetType) }}</span></td><td>{{ item.regionName||'随路网确定' }}</td><td><template v-if="item.roadEdgeId"><strong>{{ item.bindingCount }} 条边 · 首条 #{{ item.roadEdgeId }}</strong><small>{{ item.roadName||'未命名道路' }} {{ item.roadRef?`· ${item.roadRef}`:'' }}</small></template><span v-else class="dm-warning">未绑定</span></td><td><button class="dm-status-switch" :class="{'is-active':item.serviceStatus!=='CLOSED'}" :disabled="statusUpdatingId===item.id" @click="toggleAssetStatus(item)"><i></i><span>{{ item.serviceStatus==='CLOSED'?'已停用':'运营中' }}</span></button></td><td><button class="dm-link" @click="editAsset(item)">编辑设施</button><button class="dm-link dm-link-danger" @click="deleteAsset(item)">删除</button></td></tr></template>
+                        <template v-else><tr v-for="item in rows" :key="item.id"><td><strong>{{ item.assetName }}</strong><small>{{ item.assetCode }} · #{{ item.id }}</small></td><td><span class="dm-badge">{{ assetTypeLabel(item.assetType) }}</span></td><td>{{ item.regionName||'随路网确定' }}</td><td><template v-if="item.roadEdgeId"><strong>{{ item.bindingCount }} 条边 · 首条 #{{ item.roadEdgeId }}</strong><small>{{ item.roadName||'未命名道路' }} {{ item.roadRef?`· ${item.roadRef}`:'' }}</small></template><span v-else class="dm-warning">未绑定</span></td><td><button class="dm-status-switch" :class="{'is-active':item.serviceStatus!=='CLOSED'}" :disabled="statusUpdatingId===item.id" @click="toggleAssetStatus(item)"><i></i><span>{{ serviceStatusLabel(item.serviceStatus) }}</span></button></td><td><button class="dm-link" @click="editAsset(item)">编辑设施</button><button class="dm-link dm-link-danger" @click="deleteAsset(item)">删除</button></td></tr></template>
                         <tr v-if="!rows.length"><td :colspan="['assets','analysis-tasks'].includes(tab)?6:5"><div class="dm-state">暂无符合条件的记录</div></td></tr>
                     </tbody>
                 </table></div>
@@ -296,13 +286,11 @@ onMounted(load);
                     <div class="dm-form-grid">
                     <label><span>设施编码</span><input :value="editor.assetCode || '保存后由系统自动生成'" readonly class="dm-input-readonly"></label>
                     <label class="dm-field-wide"><span>设施名称 *</span><input v-model.trim="editor.assetName" required maxlength="200" placeholder="绑定首条路网边后可自动带出建议名称"></label>
-                    <label><span>服务状态 *</span><select v-model="editor.serviceStatus" required><option value="IN_SERVICE">运营中</option><option value="CLOSED">已停用</option></select></label>
+                    <label><span>服务状态 *</span><select v-model="editor.serviceStatus" required><option value="IN_SERVICE">运营中</option><option value="CLOSED">停用</option></select></label>
                     <label><span>建成年份</span><input v-model="editor.constructionYear" type="number" min="1800" max="2200"></label>
-                    <label><span>设计等级</span><input v-model.trim="editor.designGrade"></label>
-                    <label><span>设计速度（km/h）</span><input v-model="editor.designSpeedKmh" type="number" min="0"></label>
                     <label><span>基准状态</span><input v-model.trim="editor.baselineConditionLevel" placeholder="如 A、B、C"></label>
                     <label><span>基准检查日期</span><input v-model="editor.baselineInspectionDate" type="date"></label>
-                    </div><div class="dm-derived-location"><span>自动空间定位</span><strong>{{ editor.longitude&&editor.latitude?`${editor.longitude}, ${editor.latitude}`:'将在保存时计算' }}</strong><small>坐标取全部绑定路网边几何中心的平均值，不允许人工录入。</small></div>
+                    </div><div class="dm-derived-location"><span>自动派生信息</span><strong>{{ editor.longitude&&editor.latitude?`${editor.longitude}, ${editor.latitude}`:'将在保存时计算' }}{{ editor.roadClass ? ` · 道路等级 ${editor.roadClass}` : '' }}{{ editor.designSpeedKmh != null ? ` · 限速 ${editor.designSpeedKmh} km/h` : '' }}{{ editor.laneCount != null ? ` · ${editor.laneCount} 车道` : '' }}</strong><small>坐标、道路等级、设计速度与车道数均由绑定路网边自动派生，不允许人工录入。</small></div>
                 </section>
 
                 <section class="dm-binding-section dm-form-section">
@@ -320,10 +308,17 @@ onMounted(load);
                     </div>
                 </section>
 
+                <section class="dm-form-section">
+                    <div class="dm-section-caption"><div><span>PRIMARY ATTRIBUTES</span><h4>{{ editor.assetType==='BRIDGE'?'桥梁':'隧道' }}核心专业属性（一级字段）</h4></div><small>参与重车通行判定与主卡片展示</small></div>
+                    <div class="dm-form-grid">
+                        <label v-for="field in primaryDetailFields" :key="field[0]"><span>{{ field[1] }}</span><input v-model="editor.detail[field[0]]" :type="field[2]" :step="field[2]==='number'?'any':undefined"></label>
+                    </div>
+                </section>
+
                 <details class="dm-professional-details">
-                    <summary><span><b>专业属性</b><small>{{ editor.assetType==='BRIDGE'?'桥梁':'隧道' }}参数 · 可选填写</small></span><i>展开填写</i></summary>
+                    <summary><span><b>更多专业参数（二级字段）</b><small>{{ editor.assetType==='BRIDGE'?'桥梁':'隧道' }}结构参数 · 共 {{ secondaryDetailFields.length }} 项可选</small></span><i>展开填写</i></summary>
                     <div class="dm-professional-content"><p class="dm-form-help">专业属性与设施公共信息分表保存；切换设施类型会清空这里尚未保存的字段。</p><div class="dm-form-grid">
-                        <label v-for="field in detailFields" :key="field[0]"><span>{{ field[1] }}</span><select v-if="field[2]==='boolean'" v-model="editor.detail[field[0]]"><option :value="null">未知</option><option :value="true">是</option><option :value="false">否</option></select><input v-else v-model="editor.detail[field[0]]" :type="field[2]" :step="field[2]==='number'?'any':undefined"></label>
+                        <label v-for="field in secondaryDetailFields" :key="field[0]"><span>{{ field[1] }}</span><select v-if="field[2]==='boolean'" v-model="editor.detail[field[0]]"><option :value="null">未知</option><option :value="true">是</option><option :value="false">否</option></select><input v-else v-model="editor.detail[field[0]]" :type="field[2]" :step="field[2]==='number'?'any':undefined"></label>
                     </div></div>
                 </details>
             </div>

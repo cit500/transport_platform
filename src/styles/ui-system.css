@@ -571,7 +571,6 @@ button:disabled { opacity: .52; cursor: not-allowed; }
 .dm-icon-button:hover { border-color: rgba(91, 143, 249, .6); background: #1b2a40; }
 .dm-badge-editable { color: #7ce3b0; border-color: rgba(57, 200, 137, .38); background: rgba(57, 200, 137, .1); }
 .dm-status.is-in_service { background: rgba(57, 200, 137, .09); }
-.dm-status.is-maintenance { background: rgba(246, 200, 95, .09); }
 .dm-status.is-closed { background: rgba(239, 107, 117, .09); }
 
 /* Feedback */

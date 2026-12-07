@@ -66,7 +66,6 @@
 .dm-warning { color:#f3bb62; }
 .dm-status { display:inline-flex; padding:3px 8px; border:1px solid rgba(92,151,177,.35); color:#90b6c7; }
 .dm-status.is-in_service { color:#65dda0; border-color:rgba(53,218,135,.38); }
-.dm-status.is-maintenance { color:#f1c960; border-color:rgba(239,210,83,.38); }
 .dm-status.is-closed { color:#e77c88; border-color:rgba(255,86,105,.38); }
 .dm-status-switch { display:inline-flex; align-items:center; gap:7px; padding:4px 8px 4px 5px; border:1px solid rgba(239,107,117,.32); border-radius:999px; color:#e88b94; background:rgba(92,31,42,.18); font-size:11px; cursor:pointer; transition:.16s ease; }
 .dm-status-switch i { position:relative; width:24px; height:14px; border-radius:999px; background:rgba(239,107,117,.35); }
