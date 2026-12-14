@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
-import PlatformHeader from '../components/PlatformHeader.vue';
+import ScreenShell from '../components/command/ScreenShell.vue';
+import CommandHeader from '../components/command/CommandHeader.vue';
 import TransportMap from '../components/TransportMap.vue';
 import MapLayerControl from '../components/MapLayerControl.vue';
 import VehicleProfileDialog from '../components/VehicleProfileDialog.vue';
@@ -288,8 +289,9 @@ onMounted(loadMap);
 </script>
 
 <template>
-<div class="heavy-workbench route-workbench">
-  <PlatformHeader />
+<ScreenShell @resized="mapRef?.resize()">
+  <CommandHeader />
+  <div class="heavy-workbench route-workbench">
   <main class="heavy-main route-main">
     <aside class="heavy-column heavy-left-column route-left">
       <section class="tech-panel route-input-panel">
@@ -321,20 +323,38 @@ onMounted(loadMap);
     <section ref="centerCol" class="heavy-center-column route-center">
       <section class="heavy-map-panel">
         <TransportMap ref="mapRef" :roads="mapData.roads" :regions="mapData.regions" :assets="routeAssets" :route-endpoints="endpoints" :pick-mode="pickMode" :selected-asset-id="selectedAsset" :interactive-regions="false" :outline-regions="true" :show-region-labels="layers.labels" :region-indicator="''" :default-layer-visibility="{regions:true,roads:true,assets:true}" :center="[30.2,107.5]" :zoom="8" @map-click="onMapClick" @asset-click="focusAsset" />
-        <div class="heavy-map-tools"><button title="放大" aria-label="放大" @click="mapRef?.zoomIn()">＋</button><button title="缩小" aria-label="缩小" @click="mapRef?.zoomOut()">−</button><button title="复位" aria-label="复位" @click="mapRef?.reset()">⌂</button><button title="图层" aria-label="图层" :aria-expanded="layerOpen" @click="layerOpen=!layerOpen">▱</button></div>
-        <MapLayerControl :open="layerOpen" :base="base" :overlays="layers" :items="layerItems" @base-change="setBase" @overlay-change="setOverlay($event.key,$event.checked)" @close="layerOpen=false" />
-        <div v-if="pickMode" class="route-pick-banner" role="status">点击地图选择{{ pickMode==='origin'?'起点':'终点' }}<button @click="pickMode=''">取消</button></div>
-        <div v-if="mapError" class="route-map-error">{{ mapError }} <button @click="loadMap">重试</button></div>
-        <div class="heavy-map-caption"><span class="pulse-dot"></span>{{ result ? result.message : '请选择起终点 · 路线将叠加显示在背景路网上' }}</div>
-        <div class="route-map-legend">
-          <template v-if="continuityResult?.reachable">
-            <span><i class="route-orig-dashed-key"></i>原最短路径</span>
-            <span><i class="route-detour-key"></i>保通绕行路径</span>
-          </template>
-          <span v-else><i class="route-line-key"></i>最短路径</span>
-          <span><i class="route-snap-key"></i>节点匹配连接</span>
-          <span>设施状态由规则实时判定</span>
+        <div class="cm-map-top">
+          <div class="heavy-map-caption"><span class="pulse-dot"></span>{{ result ? result.message : '请选择起终点 · 路线将叠加显示在背景路网上' }}</div>
+          <div class="cm-map-top-center">
+            <div v-if="pickMode" class="route-pick-banner" role="status">点击地图选择{{ pickMode==='origin'?'起点':'终点' }}<button @click="pickMode=''">取消</button></div>
+            <div v-if="mapError" class="route-map-error">{{ mapError }} <button @click="loadMap">重试</button></div>
+          </div>
         </div>
+        <div class="cm-map-bottom-left">
+          <div class="route-map-legend">
+            <template v-if="continuityResult?.reachable">
+              <span><i class="route-orig-dashed-key"></i>原最短路径</span>
+              <span><i class="route-detour-key"></i>保通绕行路径</span>
+            </template>
+            <span v-else><i class="route-line-key"></i>最短路径</span>
+            <span><i class="route-snap-key"></i>节点匹配连接</span>
+            <span>设施状态由规则实时判定</span>
+          </div>
+          <div class="cm-switcher-bar">
+            <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
+              <button v-for="mode in [['satellite','卫星地图'],['electronic','电子地图']]" :key="mode[0]" type="button" role="radio" class="cm-pill-btn" :class="{'is-active':base===mode[0]}" :aria-checked="base===mode[0]" @click="setBase(mode[0])">{{ mode[1] }}</button>
+            </div>
+          </div>
+        </div>
+        <div class="cm-map-bottom-right">
+          <div class="heavy-map-tools">
+            <button title="放大" aria-label="放大" @click="mapRef?.zoomIn()">＋</button>
+            <button title="缩小" aria-label="缩小" @click="mapRef?.zoomOut()">−</button>
+            <button title="复位" aria-label="复位" @click="mapRef?.reset()">⌂</button>
+            <button title="图层" aria-label="图层" :aria-expanded="layerOpen" @click="layerOpen=!layerOpen">▱</button>
+          </div>
+        </div>
+        <MapLayerControl :open="layerOpen" :base="base" :overlays="layers" :items="layerItems" @base-change="setBase" @overlay-change="setOverlay($event.key,$event.checked)" @close="layerOpen=false" />
         <MapAssetCard :asset="cardAsset" :status="cardAsset ? effectiveStatus(cardAsset) : 'PENDING_DATA'" :subtitle="cardAsset ? sourceLabel(cardAsset) : ''" evaluate-label="通行评估" @detail="detailAssetId = cardAsset.id" @evaluate="openAssessment(cardAsset)" @close="cardAssetId = null" />
       </section>
       <div class="disaster-y-resizer route-y-resizer" role="separator" aria-label="调整地图与底部面板高度" aria-orientation="horizontal" tabindex="0"
@@ -405,5 +425,6 @@ onMounted(loadMap);
   <VehicleProfileDialog :open="vehicleDialogOpen" :profile="vehicle" :error="vehicleError" @close="vehicleDialogOpen=false" @save="saveVehicle" />
   <HeavyAssessmentDialog :open="assessmentDialogOpen" :asset="assessmentAsset" :vehicle="vehicle" :scenario-id="scenarioId" :saved="assessmentAsset?assessments[String(assessmentAsset.id)]:null" @close="assessmentDialogOpen=false" @saved="saveAssessment" @invalidated="invalidateAssessment" />
   <AssetDetailModal :asset-id="detailAssetId" mode="heavy" :heavy-assessment="detailHeavyAssessment" :show-evaluate-action="true" @evaluate="openAssessment($event)" @close="detailAssetId=null" />
-</div>
+  </div>
+</ScreenShell>
 </template>

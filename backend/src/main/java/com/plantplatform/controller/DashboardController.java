@@ -93,8 +93,20 @@ public class DashboardController {
     public Map<String, Object> assetGeoJson() {
         List<Map<String, Object>> features = jdbc.query("""
             SELECT a.id,a.asset_code,a.asset_name,a.asset_type,a.region_code,a.longitude,a.latitude,
-                   a.service_status,COUNT(ar.road_edge_id) binding_count
-            FROM transport_asset a LEFT JOIN asset_road_relation ar ON ar.asset_id=a.id
+                   a.service_status,COUNT(ar.road_edge_id) binding_count,
+                   MAX(r.region_name) region_name,
+                   MAX(a.construction_year) construction_year,
+                   MAX(COALESCE(b.bridge_type, t.tunnel_type)) structure_type,
+                   MAX(COALESCE(b.total_length_m, t.total_length_m)) total_length_m,
+                   MAX(b.design_load_ton) design_load_ton,
+                   MAX(b.deck_width_m) deck_width_m,
+                   MAX(t.vertical_clearance_m) vertical_clearance_m,
+                   MAX(t.horizontal_clearance_m) horizontal_clearance_m
+            FROM transport_asset a
+            LEFT JOIN asset_road_relation ar ON ar.asset_id=a.id
+            LEFT JOIN region r ON r.region_code=a.region_code
+            LEFT JOIN bridge_detail b ON b.asset_id=a.id
+            LEFT JOIN tunnel_detail t ON t.asset_id=a.id
             WHERE a.service_status<>'CLOSED' AND a.longitude IS NOT NULL AND a.latitude IS NOT NULL
             GROUP BY a.id,a.asset_code,a.asset_name,a.asset_type,a.region_code,a.longitude,a.latitude,a.service_status
             ORDER BY a.asset_type,a.asset_code
@@ -106,6 +118,14 @@ public class DashboardController {
             properties.put("assetName", rs.getString("asset_name"));
             properties.put("assetType", rs.getString("asset_type"));
             properties.put("regionCode", rs.getString("region_code"));
+            properties.put("regionName", rs.getString("region_name"));
+            properties.put("constructionYear", rs.getObject("construction_year"));
+            properties.put("structureType", rs.getString("structure_type"));
+            properties.put("totalLengthM", rs.getBigDecimal("total_length_m"));
+            properties.put("designLoadTon", rs.getBigDecimal("design_load_ton"));
+            properties.put("deckWidthM", rs.getBigDecimal("deck_width_m"));
+            properties.put("verticalClearanceM", rs.getBigDecimal("vertical_clearance_m"));
+            properties.put("horizontalClearanceM", rs.getBigDecimal("horizontal_clearance_m"));
             properties.put("serviceStatus", rs.getString("service_status"));
             properties.put("bindingCount", rs.getInt("binding_count"));
             return feature(geometry, properties);

@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted } from 'vue';
 import { NConfigProvider, darkTheme } from 'naive-ui';
 import autofit from 'autofit.js';
 import { commandThemeOverrides } from '../../theme/commandTheme.js';
+import '../../styles/command-platform.css';
 
 const emit = defineEmits(['resized']);
 

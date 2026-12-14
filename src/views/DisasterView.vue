@@ -2,7 +2,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
-import PlatformHeader from '../components/PlatformHeader.vue';
+import ScreenShell from '../components/command/ScreenShell.vue';
+import CommandHeader from '../components/command/CommandHeader.vue';
 import TransportMap from '../components/TransportMap.vue';
 import MapLayerControl from '../components/MapLayerControl.vue';
 import { useMapPanelResize } from '../composables/useMapPanelResize.js';
@@ -599,8 +600,9 @@ onMounted(async () => {
 </script>
 
 <template>
+<ScreenShell @resized="mapRef?.resize()">
 <div class="disaster-workbench">
-    <PlatformHeader />
+    <CommandHeader />
 
     <main class="heavy-main disaster-main">
         <aside class="heavy-column heavy-left-column">
@@ -639,23 +641,44 @@ onMounted(async () => {
                               :region-indicator="''" :show-region-labels="regionLabels"
                               @map-click="onMapClick" @asset-click="onAssetClick" />
                 <div class="map-grid-overlay"></div>
-                <div class="heavy-map-caption">
-                    <span class="pulse-dot"></span>
-                    <span>{{ hazardLabel }}评估 · {{ mergedSummary?.level || '待评估' }}</span>
+                <div class="cm-map-top">
+                    <div class="heavy-map-caption">
+                        <span class="pulse-dot"></span>
+                        <span>{{ hazardLabel }}评估 · {{ mergedSummary?.level || '待评估' }}</span>
+                    </div>
+                    <div v-if="pickMode" class="map-pick-banner">
+                        {{ `在地图上点击选取${hazardLabel}源位置` }}
+                        <button class="text-action" @click="pickMode = ''">取消</button>
+                    </div>
                 </div>
-                <div class="heavy-map-tools">
-                    <button title="放大地图" aria-label="放大地图" @click="mapRef.zoomIn()">＋</button>
-                    <button title="缩小地图" aria-label="缩小地图" @click="mapRef.zoomOut()">−</button>
-                    <button title="聚焦灾害源" aria-label="聚焦灾害源" @click="focusHazard">⌂</button>
-                    <button title="图层控制" aria-label="图层控制" :aria-expanded="layerOpen"
-                            @click="layerOpen = !layerOpen">▱</button>
+                <div class="cm-map-bottom-left">
+                    <div class="cm-map-legend" aria-label="桥隧通行状态图例">
+                        <span class="map-legend-item"><i class="legend-pass" style="background:#2dd496"></i>可通行</span>
+                        <span class="map-legend-item"><i class="legend-conditional" style="background:#f59e42"></i>条件通行</span>
+                        <span class="map-legend-item"><i class="legend-blocked" style="background:#f45d6d"></i>禁止通行</span>
+                        <span class="map-legend-item"><i class="legend-pending" style="background:#7696b3"></i>待核查</span>
+                    </div>
+                    <div class="cm-switcher-bar">
+                        <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
+                            <button v-for="modeItem in [['satellite', '卫星地图'], ['electronic', '电子地图']]"
+                                    :key="modeItem[0]" type="button" role="radio" class="cm-pill-btn"
+                                    :class="{ 'is-active': baseType === modeItem[0] }"
+                                    :aria-checked="baseType === modeItem[0]"
+                                    @click="setBaseLayer(modeItem[0])">{{ modeItem[1] }}</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="cm-map-bottom-right">
+                    <div class="heavy-map-tools">
+                        <button title="放大地图" aria-label="放大地图" @click="mapRef.zoomIn()">＋</button>
+                        <button title="缩小地图" aria-label="缩小地图" @click="mapRef.zoomOut()">−</button>
+                        <button title="聚焦灾害源" aria-label="聚焦灾害源" @click="focusHazard">⌂</button>
+                        <button title="图层控制" aria-label="图层控制" :aria-expanded="layerOpen"
+                                @click="layerOpen = !layerOpen">▱</button>
+                    </div>
                 </div>
                 <MapLayerControl :open="layerOpen" :base="baseType" :overlays="{...overlays,labels:regionLabels}" :items="layerItems"
                                  @base-change="setBaseLayer" @overlay-change="setOverlay($event.key,$event.checked)" @close="layerOpen=false" />
-                <div v-if="pickMode" class="map-pick-banner">
-                    {{ `在地图上点击选取${hazardLabel}源位置` }}
-                    <button class="text-action" @click="pickMode = ''">取消</button>
-                </div>
                 <MapAssetCard :asset="cardAsset"
                               :status="cardAsset?.passabilityStatus || 'PENDING_DATA'"
                               :subtitle="`距灾害源 ${cardAsset?.distanceKm != null ? Number(cardAsset.distanceKm).toFixed(1) + ' km' : '--'} · ${cardAsset?.damageState || '未评估'}`"
@@ -795,4 +818,5 @@ onMounted(async () => {
         </div>
     </Teleport>
 </div>
+</ScreenShell>
 </template>

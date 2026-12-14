@@ -6,7 +6,10 @@ defineProps({
     status: { type: String, default: 'PENDING_DATA' },
     subtitle: { type: String, default: '' },
     reason: { type: String, default: '' },
+    basicFacts: { type: Array, default: () => [] },
     damageLevel: { type: String, default: null },
+    damageProbability: { type: [Number, String], default: null },
+    damageEvaluatedAt: { type: String, default: '' },
     readonly: { type: Boolean, default: false },
     evaluateLabel: { type: String, default: '评估' },
     evaluating: { type: Boolean, default: false }
@@ -33,10 +36,20 @@ const emit = defineEmits(['detail', 'evaluate', 'close']);
         <span v-if="asset.assetCode">{{ asset.assetCode }}</span>
         <span v-if="subtitle">{{ subtitle }}</span>
     </div>
+    <div v-if="basicFacts?.length" class="map-asset-card-facts">
+        <div v-for="fact in basicFacts" :key="fact.label" class="map-asset-fact-item">
+            <span>{{ fact.label }}</span>
+            <strong>{{ fact.value }}</strong>
+        </div>
+    </div>
     <p v-if="reason" class="map-asset-card-reason">{{ reason }}</p>
     <div v-if="damageLevel !== null" class="map-asset-card-damage">
-        <span>最近灾害损伤</span>
-        <strong>{{ damageLevel || '暂无' }}</strong>
+        <span>最近灾害风险</span>
+        <div class="map-asset-card-damage-vals">
+            <strong :class="damageLevel ? `ds-${damageLevel}` : ''">{{ damageLevel || '暂无' }}</strong>
+            <small v-if="damageProbability != null">受损率 {{ Number(damageProbability).toFixed(1) }}%</small>
+            <small v-if="damageEvaluatedAt">{{ String(damageEvaluatedAt).slice(0, 10) }}</small>
+        </div>
     </div>
     <div v-if="!readonly" class="map-asset-card-actions">
         <button type="button" @click="emit('detail', asset)">详情</button>

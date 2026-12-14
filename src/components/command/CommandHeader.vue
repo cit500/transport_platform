@@ -57,7 +57,7 @@ async function onAdminSelect(key) {
 
 <template>
     <header class="cm-header">
-        <svg class="cm-header-svg" viewBox="0 0 1920 112" preserveAspectRatio="none" aria-hidden="true">
+        <svg class="cm-header-svg" viewBox="0 0 1920 124" preserveAspectRatio="none" aria-hidden="true">
             <defs>
                 <linearGradient id="cm-hdr-fill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stop-color="#0d294d" stop-opacity="0.92" />
@@ -78,40 +78,36 @@ async function onAdminSelect(key) {
                     <stop offset="100%" stop-color="#2068a8" stop-opacity="0.35" />
                 </linearGradient>
             </defs>
-            <!-- 主轮廓填充 -->
-            <path d="M0 0 H1920 V64 H1372 L1342 74 H578 L548 64 H0 Z" fill="url(#cm-hdr-fill)" />
-            <!-- 中央标题辉光背板 -->
-            <path d="M560 0 H1360 L1336 74 H584 Z" fill="url(#cm-hdr-crown)" />
-            <!-- 一体化底边发光折线 -->
-            <path d="M0 64 H548 L578 74 H1342 L1372 64 H1920" fill="none" stroke="url(#cm-hdr-stroke)" stroke-width="1.6" />
-            <!-- 中央高亮短饰条 -->
-            <path d="M840 74 H1080" stroke="#7ff1ff" stroke-width="3" stroke-linecap="round" />
-            <!-- 左右侧斜杠刻度装饰 -->
+            <path d="M0 0 H1920 V64 H1374 L1346 73 H574 L546 64 H0 Z" fill="url(#cm-hdr-fill)" />
+            <path d="M560 0 H1360 L1338 73 H582 Z" fill="url(#cm-hdr-crown)" />
+            <path d="M0 64 H546 L574 73 H1346 L1374 64 H1920" fill="none" stroke="url(#cm-hdr-stroke)" stroke-width="1.6" />
+            <path d="M840 73 H1080" stroke="#7ff1ff" stroke-width="3" stroke-linecap="round" />
             <g stroke="#38d9f5" stroke-width="2" stroke-opacity="0.55">
-                <path d="M510 56 l8 -10 M522 56 l8 -10 M534 56 l8 -10" />
-                <path d="M1386 56 l-8 -10 M1398 56 l-8 -10 M1410 56 l-8 -10" />
+                <path d="M512 56 l8 -10 M524 56 l8 -10 M536 56 l8 -10" />
+                <path d="M1384 56 l-8 -10 M1396 56 l-8 -10 M1408 56 l-8 -10" />
             </g>
         </svg>
 
-        <!-- 左翼品牌与当地气象 -->
+        <!-- 左翼：单位名称 + 右侧天气 -->
         <div class="cm-hdr-left">
             <svg class="cm-brand-logo" viewBox="0 0 100 76" aria-hidden="true">
                 <path fill="currentColor" opacity="0.92" d="M36 48Q44 4 47 1Q51 5 56 44L50 44 46 23 42 46Z" />
                 <path fill="currentColor" opacity="0.62" d="M1 57Q49 31 99 48Q56 41 5 66ZM15 70Q42 49 92 52Q54 56 35 73Z" />
                 <path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" d="M5 54 46 10 95 46M17 51 46 15 82 44M28 48 46 20 69 43" />
             </svg>
-            <div class="cm-brand-text">
-                <strong>重庆市域路网监测</strong>
-                <span>🌦 重庆 · 多云 26℃</span>
+            <div class="cm-brand-row">
+                <strong>招商局重庆交通科研设计院有限公司</strong>
+                <i class="cm-brand-sep" aria-hidden="true"></i>
+                <span class="cm-brand-weather">🌦 重庆 · 多云 26℃</span>
             </div>
         </div>
 
-        <!-- 中央主标题（无任何英文副标题） -->
+        <!-- 中央主标题（无英文副标题） -->
         <div class="cm-hdr-title">
             <h1>交通网络多灾韧性评价可视化平台</h1>
         </div>
 
-        <!-- 右翼日期、时钟与管理员菜单 -->
+        <!-- 右翼：日期、时钟与管理员菜单 -->
         <div class="cm-hdr-right">
             <div class="cm-clock" aria-label="系统时间">
                 <svg class="cm-clock-cal" viewBox="0 0 24 24" aria-hidden="true">
@@ -125,7 +121,12 @@ async function onAdminSelect(key) {
             <i class="cm-hdr-sep" aria-hidden="true"></i>
 
             <NDropdown trigger="click" placement="bottom-end" :options="dropdownOptions" @select="onAdminSelect">
-                <button type="button" class="cm-admin-trigger" :title="userLabel">
+                <button
+                    type="button"
+                    class="cm-admin-trigger"
+                    :class="{ 'is-active': active === 'admin-data' }"
+                    :title="userLabel"
+                >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="12" cy="8" r="4" />
                         <path d="M4 20c0-3.5 3.6-5.5 8-5.5s8 2 8 5.5" />
@@ -136,7 +137,7 @@ async function onAdminSelect(key) {
             </NDropdown>
         </div>
 
-        <!-- 嵌于中央凹槽下方的紧凑四项导航条 -->
+        <!-- 嵌于中央下方：更大字号与更大间距的四项导航菜单 -->
         <nav class="cm-subnav" aria-label="平台主导航">
             <button
                 v-for="item in navItems"

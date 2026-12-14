@@ -1,6 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch, onMounted } from 'vue';
-import PlatformHeader from '../components/PlatformHeader.vue';
+import ScreenShell from '../components/command/ScreenShell.vue';
+import CommandHeader from '../components/command/CommandHeader.vue';
 import { adminApi } from '../services/api.js';
 import {
     BRIDGE_PRIMARY_FIELDS,
@@ -215,8 +216,9 @@ onMounted(load);
 </script>
 
 <template>
+<ScreenShell>
 <div class="dashboard-v2 data-admin-page">
-    <PlatformHeader :show-admin-menu="true" />
+    <CommandHeader />
     <main class="dm-shell">
         <header class="dm-page-header">
             <div><span class="dm-eyebrow">DATA GOVERNANCE</span><h2>平台数据管理</h2></div>
@@ -341,4 +343,5 @@ onMounted(load);
         </div>
     </div>
 </div>
+</ScreenShell>
 </template>

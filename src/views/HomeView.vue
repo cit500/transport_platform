@@ -10,7 +10,7 @@ import TransportMap from '../components/TransportMap.vue';
 import MapAssetCard from '../components/MapAssetCard.vue';
 import EChart from '../components/EChart.vue';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
-import { api } from '../services/api.js';
+import { adminApi, api } from '../services/api.js';
 import { assetTypeLabel, passabilityLabel } from '../constants/assetDictionary.js';
 import '../styles/command-home.css';
 
@@ -22,8 +22,8 @@ const { dashboard, mapData } = storeToRefs(platform);
 const indicator = ref(null);
 const selectedRegion = ref(null);
 const selectedAssetId = ref(null);
+const assetDetailCache = reactive({});
 const mapRef = ref();
-const layerPanelOpen = ref(false);
 const visibleLayers = reactive({ regions: true, roads: false, assets: false });
 const baseLayer = ref('administrative');
 const search = ref('');
@@ -50,6 +50,14 @@ const overallMetric = computed(() => ({
 }));
 
 const metric = computed(() => selectedRegion.value || overallMetric.value);
+const resilienceGrade = computed(() => {
+    const score = Number(metric.value.resilienceIndex);
+    if (!Number.isFinite(score) || score <= 0) return { label: '待评估', type: 'default' };
+    if (score >= 80) return { label: '高韧性', type: 'success' };
+    if (score >= 60) return { label: '中韧性', type: 'warning' };
+    return { label: '低韧性', type: 'error' };
+});
+
 const radarMetrics = computed(() => [
     ['resilienceIndex', '韧性指数'], ['connectivityScore', '路网连通度'], ['recoveryCapacity', '灾害恢复能力']
 ].map(([key, name]) => ({ name, value: metric.value[key] == null ? null : Number(metric.value[key]) })));
@@ -63,23 +71,23 @@ const resilienceRadarOption = computed(() => ({
         formatter: (params) => `${params.name}<br/>${radarMetrics.value.map((item) => `${item.name}：${item.value == null ? '暂无结果' : item.value.toFixed(1)}`).join('<br/>')}`
     },
     radar: {
-        center: ['50%', '58%'],
-        radius: '52%',
-        nameGap: 8,
+        center: ['50%', '56%'],
+        radius: '68%',
+        nameGap: 9,
         splitNumber: 4,
-        indicator: radarMetrics.value.map((item) => ({ name: `${item.name}\n${item.value == null ? '—' : item.value.toFixed(1)}`, max: 100 })),
-        axisName: { color: '#b2cde3', fontSize: 12, lineHeight: 16 },
-        axisLine: { lineStyle: { color: 'rgba(64, 174, 238, 0.28)' } },
-        splitLine: { lineStyle: { color: 'rgba(64, 174, 238, 0.2)' } },
-        splitArea: { areaStyle: { color: ['rgba(18, 55, 94, 0.08)', 'rgba(18, 55, 94, 0.22)'] } }
+        indicator: radarMetrics.value.map((item) => ({ name: item.name, max: 100 })),
+        axisName: { color: '#cbe4f8', fontSize: 13, fontWeight: 500 },
+        axisLine: { lineStyle: { color: 'rgba(64, 174, 238, 0.32)' } },
+        splitLine: { lineStyle: { color: 'rgba(64, 174, 238, 0.22)' } },
+        splitArea: { areaStyle: { color: ['rgba(18, 55, 94, 0.08)', 'rgba(18, 55, 94, 0.24)'] } }
     },
     series: [{
         type: 'radar',
         symbol: 'circle',
-        symbolSize: 5,
-        lineStyle: { color: '#38d9f5', width: 2 },
+        symbolSize: 6,
+        lineStyle: { color: '#38d9f5', width: 2.2 },
         itemStyle: { color: '#8ef0ff' },
-        areaStyle: { color: 'rgba(56, 217, 245, 0.22)' },
+        areaStyle: { color: 'rgba(56, 217, 245, 0.25)' },
         data: [{ name: metric.value.regionName, value: radarMetrics.value.map((item) => Math.max(0, Math.min(100, item.value || 0))) }]
     }]
 }));
@@ -141,6 +149,45 @@ const gaugeOption = (value, name, accentColor = '#38d9f5') => ({
         data: [{ value: value == null ? 0 : Number(Number(value).toFixed(1)), name }]
     }]
 });
+
+function conciseHeavyReason(item) {
+    const raw = String(item?.restrictionReason || '').trim();
+    if (!raw) return '暂无评估结论';
+    if (item?.passabilityStatus === 'PENDING_DATA') {
+        if (raw.includes('限载')) return '缺桥梁限载参数';
+        if (raw.includes('净空')) return '缺隧道净空参数';
+        return '待核查参数';
+    }
+    const loadPair = raw.match(/([\d.]+)\s*\/\s*([\d.]+)\s*t/);
+    const pct = raw.match(/(\d+)\s*%/);
+    if (item?.assetType === 'BRIDGE') {
+        if (raw.includes('超过桥梁限载')) {
+            const cap = raw.match(/限载\s*([\d.]+)\s*t/);
+            return cap ? `超桥梁限载（限 ${Number(cap[1])}t）` : '超桥梁限载';
+        }
+        if (raw.includes('超过桥面宽度')) return '超桥面净宽';
+        if (raw.includes('荷载利用率') && raw.includes('桥面')) {
+            return `接近限载与桥宽阈值`;
+        }
+        if (loadPair) {
+            const cap = Number(loadPair[2]);
+            const util = pct ? pct[1] : Math.round((Number(loadPair[1]) / cap) * 100);
+            return `限载 ${cap}t · 利用率 ${util}%`;
+        }
+        if (raw.includes('车宽')) return `桥面净宽余量偏小`;
+    }
+    if (item?.assetType === 'TUNNEL') {
+        if (raw.includes('超过隧道净空')) return '车辆外廓超隧道净空';
+        if (raw.includes('接近隧道净空阈值')) {
+            const hv = raw.match(/高占比\s*(\d+%).*?宽占比\s*(\d+%)/);
+            return hv ? `接近净空（高${hv[1]} · 宽${hv[2]}）` : '接近净空阈值（>90%）';
+        }
+        const clr = raw.match(/高\s*[\d.]+\/([\d.]+)\s*m，宽\s*[\d.]+\/([\d.]+)\s*m/);
+        if (clr) return `净空 ${clr[1]}×${clr[2]}m · 满足`;
+        if (raw.includes('满足隧道净空')) return '满足隧道净空要求';
+    }
+    return raw.split(/[，。；]/)[0];
+}
 
 function heavyTagType(status) {
     if (status === 'PASS') return 'success';
@@ -212,6 +259,32 @@ const mapAssets = computed(() => {
     });
 });
 
+function buildAssetFacts(asset, cached) {
+    const detail = cached?.detail || {};
+    const regionName = asset.regionName || cached?.regionName || '—';
+    const structureType = asset.structureType || detail.bridge_type || detail.tunnel_type || '—';
+    const year = asset.constructionYear ?? cached?.constructionYear;
+    const totalLength = asset.totalLengthM ?? detail.total_length_m;
+    const facts = [
+        { label: '所属区县', value: regionName },
+        { label: '结构类型', value: structureType },
+        { label: '建成年代', value: year ? `${year} 年` : '—' },
+        { label: '全长', value: totalLength != null ? `${Number(totalLength).toFixed(0)} m` : '—' }
+    ];
+    if (asset.assetType === 'BRIDGE') {
+        const loadTon = asset.designLoadTon ?? detail.design_load_ton;
+        const deckW = asset.deckWidthM ?? detail.deck_width_m;
+        facts.push({ label: '桥梁限载', value: loadTon != null ? `${Number(loadTon).toFixed(0)} t` : '—' });
+        facts.push({ label: '桥面宽度', value: deckW != null ? `${Number(deckW).toFixed(1)} m` : '—' });
+    } else {
+        const vClr = asset.verticalClearanceM ?? detail.vertical_clearance_m;
+        const hClr = asset.horizontalClearanceM ?? detail.horizontal_clearance_m;
+        facts.push({ label: '竖向净空', value: vClr != null ? `${Number(vClr).toFixed(1)} m` : '—' });
+        facts.push({ label: '横向净空', value: hClr != null ? `${Number(hClr).toFixed(1)} m` : '—' });
+    }
+    return facts;
+}
+
 const selectedMapAsset = computed(() => {
     if (baseLayer.value === 'administrative' || !visibleLayers.assets || selectedAssetId.value == null) return null;
     const id = Number(selectedAssetId.value);
@@ -219,22 +292,33 @@ const selectedMapAsset = computed(() => {
     if (!asset) return null;
     const heavy = (dashboard.value.heavyResults || []).find((item) => Number(item.assetId) === id);
     const damage = (dashboard.value.damageResults || []).find((item) => Number(item.assetId) === id);
+    const cached = assetDetailCache[id];
     return {
         ...asset,
         status: heavy?.passabilityStatus || asset.status || 'PENDING_DATA',
-        restrictionReason: heavy?.restrictionReason || '暂无评估结果',
-        damageLevel: damage?.damageLevel || '暂无'
+        restrictionReason: heavy ? conciseHeavyReason(heavy) : '暂无重车评估结果',
+        basicFacts: buildAssetFacts(asset, cached),
+        damageLevel: damage?.damageLevel || '暂无',
+        damageProbability: damage?.damageProbability ?? null,
+        damageEvaluatedAt: damage?.evaluatedAt || ''
     };
 });
 
-function onAssetClick(asset) {
+async function onAssetClick(asset) {
     const id = Number(asset?.id ?? asset?.assetId);
-    if (Number.isFinite(id)) selectedAssetId.value = id;
+    if (!Number.isFinite(id)) return;
+    selectedAssetId.value = id;
+    if (!asset.structureType && !assetDetailCache[id]) {
+        try {
+            assetDetailCache[id] = await adminApi(`/assets/${id}`);
+        } catch {
+            // 详情兜底静默降级，不阻塞浮卡展示
+        }
+    }
 }
 
 function onMapBlankClick() {
     selectedAssetId.value = null;
-    layerPanelOpen.value = false;
 }
 
 function findRegion() {
@@ -276,7 +360,6 @@ function setBaseLayer(name) {
             mapRef.value?.toggleLayer(layer, false);
         }
     }
-    layerPanelOpen.value = false;
 }
 
 function toggleIndicator(name) {
@@ -303,7 +386,7 @@ onMounted(async () => {
         <CommandHeader />
 
         <main class="cm-main">
-            <!-- 左侧面板：数据概览 + 重车通行评估 -->
+            <!-- 左侧面板：数据概览 + 重车通行概况 -->
             <aside class="cm-col cm-col-left">
                 <CommandCard title="数据概览" card-class="cm-card-overview">
                     <template #extra>
@@ -344,7 +427,7 @@ onMounted(async () => {
                     </div>
                 </CommandCard>
 
-                <CommandCard title="重车通行评估" card-class="cm-card-heavy">
+                <CommandCard title="重车通行概况" card-class="cm-card-heavy">
                     <template #extra>
                         <NTag size="small" round :bordered="false" type="info">基准重车实时判定</NTag>
                     </template>
@@ -400,7 +483,7 @@ onMounted(async () => {
                         >
                             <div class="cm-heavy-name">
                                 <strong>{{ item.assetName }}</strong>
-                                <small>{{ item.restrictionReason || '暂无评估结果' }}</small>
+                                <small>{{ conciseHeavyReason(item) }}</small>
                             </div>
                             <span class="cm-heavy-type">{{ assetTypeLabel(item.assetType) }}</span>
                             <NTag size="small" :type="heavyTagType(item.passabilityStatus)">
@@ -440,7 +523,10 @@ onMounted(async () => {
                             :asset="selectedMapAsset"
                             :status="selectedMapAsset.status"
                             :reason="selectedMapAsset.restrictionReason"
+                            :basic-facts="selectedMapAsset.basicFacts"
                             :damage-level="selectedMapAsset.damageLevel"
+                            :damage-probability="selectedMapAsset.damageProbability"
+                            :damage-evaluated-at="selectedMapAsset.damageEvaluatedAt"
                             :readonly="true"
                             @close="selectedAssetId = null"
                         />
@@ -469,7 +555,7 @@ onMounted(async () => {
                             </form>
                         </div>
 
-                        <!-- 地图左下角：图例 + 底图与指标/图层切换按钮 -->
+                        <!-- 地图左下角：图例 + 上下文按钮 + 底图切换（竖直一上一下叠放） -->
                         <div class="cm-map-bottom-left">
                             <div
                                 v-if="baseLayer === 'administrative' && indicator"
@@ -493,21 +579,6 @@ onMounted(async () => {
                             </div>
 
                             <div class="cm-switcher-bar">
-                                <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
-                                    <button
-                                        v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
-                                        :key="mode[0]"
-                                        type="button"
-                                        role="radio"
-                                        class="cm-pill-btn"
-                                        :class="{ 'is-active': baseLayer === mode[0] }"
-                                        :aria-checked="baseLayer === mode[0]"
-                                        @click="setBaseLayer(mode[0])"
-                                    >
-                                        {{ mode[1] }}
-                                    </button>
-                                </div>
-
                                 <div v-if="baseLayer === 'administrative'" class="cm-pill-group" aria-label="行政区指标">
                                     <button
                                         v-for="item in indicatorOptions"
@@ -541,58 +612,31 @@ onMounted(async () => {
                                         桥梁隧道
                                     </button>
                                 </div>
+
+                                <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
+                                    <button
+                                        v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
+                                        :key="mode[0]"
+                                        type="button"
+                                        role="radio"
+                                        class="cm-pill-btn"
+                                        :class="{ 'is-active': baseLayer === mode[0] }"
+                                        :aria-checked="baseLayer === mode[0]"
+                                        @click="setBaseLayer(mode[0])"
+                                    >
+                                        {{ mode[1] }}
+                                    </button>
+                                </div>
                             </div>
                         </div>
 
-                        <!-- 地图右下角：水平排列控制工具 -->
+                        <!-- 地图右下角：仅保留 放大、缩小、恢复 -->
                         <div class="cm-map-bottom-right">
                             <div class="cm-map-tools">
                                 <button type="button" title="放大" aria-label="放大" @click="mapRef.zoomIn()">＋</button>
                                 <button type="button" title="缩小" aria-label="缩小" @click="mapRef.zoomOut()">−</button>
                                 <button type="button" title="复位" aria-label="复位" @click="mapRef.reset()">⌂</button>
-                                <button
-                                    type="button"
-                                    title="图层设置"
-                                    aria-label="图层设置"
-                                    :aria-expanded="layerPanelOpen"
-                                    @click.stop="layerPanelOpen = !layerPanelOpen"
-                                >
-                                    ▱
-                                </button>
                             </div>
-                        </div>
-
-                        <div v-if="layerPanelOpen" class="cm-layer-popover" @click.stop>
-                            <div class="cm-layer-title">
-                                <strong>地图模式</strong>
-                                <small>始终选择一种</small>
-                            </div>
-                            <div class="cm-layer-modes" role="radiogroup" aria-label="地图模式">
-                                <button
-                                    v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
-                                    :key="mode[0]"
-                                    type="button"
-                                    role="radio"
-                                    :class="{ 'is-active': baseLayer === mode[0] }"
-                                    :aria-checked="baseLayer === mode[0]"
-                                    @click="setBaseLayer(mode[0])"
-                                >
-                                    {{ mode[1] }}
-                                </button>
-                            </div>
-                            <div class="cm-layer-divider"></div>
-                            <strong style="color: #38d9f5;">业务叠加图层</strong>
-                            <template v-if="baseLayer !== 'administrative'">
-                                <label class="cm-layer-check">
-                                    <input :checked="visibleLayers.roads" type="checkbox" @change="setLayer('roads', $event.target.checked)" />
-                                    高速/快速路网
-                                </label>
-                                <label class="cm-layer-check">
-                                    <input :checked="visibleLayers.assets" type="checkbox" @change="setLayer('assets', $event.target.checked)" />
-                                    桥梁隧道
-                                </label>
-                            </template>
-                            <p v-else class="cm-layer-hint">切换至卫星或电子地图后可叠加路网和桥隧。</p>
                         </div>
                     </div>
                 </section>
@@ -666,10 +710,28 @@ onMounted(async () => {
                         <NButton v-if="selectedRegion" size="tiny" secondary type="info" @click="showOverall">
                             查看总体
                         </NButton>
+                        <NTag size="small" round :bordered="false" :type="resilienceGrade.type">
+                            {{ resilienceGrade.label }}
+                        </NTag>
                         <NTag size="small" round :bordered="false" type="info">
                             {{ selectedRegion ? selectedRegion.regionName : '重庆市总体' }}
                         </NTag>
                     </template>
+
+                    <div class="cm-resilience-kpis">
+                        <div class="cm-resilience-kpi is-cyan">
+                            <span>韧性指数</span>
+                            <strong>{{ metric.resilienceIndex == null ? '—' : Number(metric.resilienceIndex).toFixed(1) }}</strong>
+                        </div>
+                        <div class="cm-resilience-kpi is-blue">
+                            <span>路网连通度</span>
+                            <strong>{{ metric.connectivityScore == null ? '—' : Number(metric.connectivityScore).toFixed(1) }}</strong>
+                        </div>
+                        <div class="cm-resilience-kpi is-green">
+                            <span>灾害恢复能力</span>
+                            <strong>{{ metric.recoveryCapacity == null ? '—' : Number(metric.recoveryCapacity).toFixed(1) }}</strong>
+                        </div>
+                    </div>
 
                     <div class="cm-radar-wrap">
                         <EChart class="cm-radar-chart" :option="resilienceRadarOption" />
