@@ -23,6 +23,10 @@ public class HeavyController {
     @PostMapping("/assets/batch-assess") public Map<String,Object> batchAssess(@RequestBody Map<String,Object> input) { return simulation.batchAssess(input); }
     @PostMapping("/assessment-saves") public Map<String,Object> saveAssessment(@RequestBody Map<String,Object> input) { return simulation.save(input); }
     @PostMapping("/assessment-validations") public Map<String,Object> validateAssessments(@RequestBody Map<String,Object> input) { return simulation.validateSaved(input); }
+    @GetMapping("/places") public Map<String,Object> places(@RequestParam(defaultValue = "") String q,
+                                                              @RequestParam(defaultValue = "12") int limit) {
+        return Map.of("items", planner.searchPlaces(q, limit));
+    }
     @PostMapping("/plan") public Map<String,Object> plan(@RequestBody Map<String,Object> input) { return planner.plan(input); }
     @PostMapping("/evaluate") public Map<String,Object> evaluate(@RequestBody Map<String,Object> input) { return service.evaluate(input); }
     @GetMapping("/tasks/{id}") public Map<String,Object> result(@PathVariable long id) { return service.result(id); }

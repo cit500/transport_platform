@@ -11,6 +11,7 @@ defineProps({
     damageProbability: { type: [Number, String], default: null },
     damageEvaluatedAt: { type: String, default: '' },
     readonly: { type: Boolean, default: false },
+    showDetailAction: { type: Boolean, default: true },
     evaluateLabel: { type: String, default: '评估' },
     evaluating: { type: Boolean, default: false }
 });
@@ -52,7 +53,7 @@ const emit = defineEmits(['detail', 'evaluate', 'close']);
         </div>
     </div>
     <div v-if="!readonly" class="map-asset-card-actions">
-        <button type="button" @click="emit('detail', asset)">详情</button>
+        <button v-if="showDetailAction" type="button" @click="emit('detail', asset)">详情</button>
         <button type="button" class="is-primary" :disabled="evaluating" @click="emit('evaluate', asset)">
             {{ evaluating ? '评估中…' : evaluateLabel }}
         </button>

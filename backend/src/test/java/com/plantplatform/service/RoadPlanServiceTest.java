@@ -85,4 +85,26 @@ class RoadPlanServiceTest {
         assertEquals(false, unreachable.get("reachable"));
         assertEquals("UNREACHABLE", unreachable.get("status"));
     }
+
+    @Test void searchesOfflinePlacesFromHubsAndDatabaseWithLimitAndDeduplication() {
+        var graphs = mock(RoadGraphService.class);
+        var jdbc = mock(JdbcTemplate.class);
+        var service = new RoadPlanService(graphs, jdbc, new ObjectMapper());
+
+        var defaults = service.searchPlaces("", 5);
+        assertEquals(5, defaults.size());
+        assertEquals("地标", defaults.get(0).get("category"));
+        verifyNoInteractions(jdbc);
+
+        when(jdbc.queryForList(contains("FROM region"), eq("%大渡口%"), anyInt())).thenReturn(List.of(
+                Map.of("region_name", "大渡口区", "center_longitude", 106.4823, "center_latitude", 29.4841)));
+        when(jdbc.queryForList(contains("FROM transport_asset"), eq("%大渡口%"), eq("%大渡口%"), anyInt()))
+                .thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM road_edge"), eq("%大渡口%"), eq("%大渡口%"), anyInt()))
+                .thenReturn(List.of());
+
+        var hits = service.searchPlaces("大渡口", 10);
+        assertFalse(hits.isEmpty());
+        assertTrue(hits.stream().anyMatch(x -> "大渡口区".equals(x.get("name")) && "区县".equals(x.get("category"))));
+    }
 }

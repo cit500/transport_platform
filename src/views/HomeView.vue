@@ -1,4 +1,5 @@
 <script setup>
+import MapTools from '../components/command/MapTools.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
@@ -12,6 +13,7 @@ import EChart from '../components/EChart.vue';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
 import { adminApi, api } from '../services/api.js';
 import { assetTypeLabel, passabilityLabel } from '../constants/assetDictionary.js';
+import { buildAssetFacts } from '../utils/assetFacts.js';
 import '../styles/command-home.css';
 
 const platform = usePlatformStore();
@@ -31,6 +33,12 @@ const chat = reactive([{ role: 'assistant', text: '欢迎进入交通网络多�
 const message = ref('');
 const loadingError = ref('');
 
+const stats = [
+    { key: 'roadCount', name: '道路总数', unit: '条', path: 'M4 21 8 3m12 18L16 3M12 4v3m0 4v3m0 4v3' },
+    { key: 'regionCount', name: '行政区数', unit: '个', path: 'M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3ZM9 2v17m6-14v17' },
+    { key: 'bridgeCount', name: '桥梁总数', unit: '座', path: 'M2 15h20M6 21V4m12 17V4M2 12l4-6q6 10 12 0l4 6M10 11v4m4-4v4' },
+    { key: 'tunnelCount', name: '隧道总数', unit: '座', path: 'M2 20v-8a10 10 0 0 1 20 0v8h-4v-8a6 6 0 1 0-12 0v8ZM12 13v2m0 3v3' }
+];
 const damageColors = { DS0: '#2dd496', DS1: '#38d9f5', DS2: '#f6c85f', DS3: '#f59e42', DS4: '#f45d6d' };
 const damageRanges = { DS0: '0–20%', DS1: '20–40%', DS2: '40–60%', DS3: '60–80%', DS4: '80–100%' };
 const indicatorOptions = [['resilienceIndex', '韧性指数'], ['connectivityScore', '路网连通度'], ['recoveryCapacity', '灾害恢复能力']];
@@ -72,7 +80,7 @@ const resilienceRadarOption = computed(() => ({
     },
     radar: {
         center: ['50%', '56%'],
-        radius: '68%',
+        radius: '64%',
         nameGap: 9,
         splitNumber: 4,
         indicator: radarMetrics.value.map((item) => ({ name: item.name, max: 100 })),
@@ -107,21 +115,23 @@ const damageOption = computed(() => ({
     },
     title: {
         text: `${totalDamagedAssessed.value} 处`,
-        subtext: '受损统计',
+        subtext: '已评估',
         left: 'center',
-        top: '33%',
+        top: 'middle',
         itemGap: 2,
-        textStyle: { color: '#eaf4ff', fontSize: 16, fontWeight: 700 },
-        subtextStyle: { color: '#7ea3c4', fontSize: 10 }
+        textStyle: { color: '#eaf4ff', fontSize: 20, fontWeight: 700 },
+        subtextStyle: { color: '#a0bed3', fontSize: 12 }
     },
     series: [{
         type: 'pie',
-        radius: ['62%', '84%'],
+        radius: ['65%', '91%'],
+        stillShowZeroSum: false,
+        emptyCircleStyle: { color: '#164157' },
         center: ['50%', '50%'],
         padAngle: 2,
         itemStyle: { borderRadius: 2 },
         label: { show: false },
-        data: dashboard.value.damageDistribution || []
+        data: totalDamagedAssessed.value ? dashboard.value.damageDistribution : []
     }]
 }));
 
@@ -138,11 +148,11 @@ const gaugeOption = (value, name, accentColor = '#38d9f5') => ({
         axisTick: { show: false },
         splitLine: { show: false },
         axisLabel: { show: false },
-        title: { offsetCenter: [0, '68%'], fontSize: 12, color: '#9ec0dc' },
+        title: { offsetCenter: [0, '65%'], fontSize: 14, color: '#9ec0dc' },
         detail: {
-            offsetCenter: [0, '0%'],
+            offsetCenter: [0, '-5%'],
             formatter: value == null ? '暂无' : '{value}%',
-            fontSize: 20,
+            fontSize: 23,
             fontWeight: 700,
             color: '#eaf4ff'
         },
@@ -201,10 +211,7 @@ const tickerNotices = computed(() => {
     if (raw.length) {
         return raw.map((n) => ({ id: n.id, text: `${n.regionName} · ${n.content}` }));
     }
-    return [
-        { id: 'fallback-1', text: '重庆市域监测 · 当前暂无最新突发地质灾害告警，全库在役桥隧运行态势平稳' },
-        { id: 'fallback-2', text: '基准重车（40t/6轴）· 限载限界实时规则已启用，可切换卫星/电子图查看桥隧状态' }
-    ];
+    return [{ id: 'empty', text: loadingError.value ? '灾害动态暂不可用' : '暂无灾害动态' }];
 });
 
 const assistantAnswers = computed(() => Object.fromEntries((dashboard.value.assistantQuestions || []).map((x) => [x.questionCode, x.answerText])));
@@ -226,6 +233,7 @@ async function scrollChatToBottom() {
 async function ask(code, text) {
     const question = (typeof text === 'string' ? text : '').trim() || message.value.trim();
     if (!question || assistantBusy.value) return;
+    if (chat.length === 1) assistantStageCollapsed.value = true;
     chat.push({ role: 'user', text: question });
     message.value = '';
     assistantBusy.value = true;
@@ -258,32 +266,6 @@ const mapAssets = computed(() => {
         };
     });
 });
-
-function buildAssetFacts(asset, cached) {
-    const detail = cached?.detail || {};
-    const regionName = asset.regionName || cached?.regionName || '—';
-    const structureType = asset.structureType || detail.bridge_type || detail.tunnel_type || '—';
-    const year = asset.constructionYear ?? cached?.constructionYear;
-    const totalLength = asset.totalLengthM ?? detail.total_length_m;
-    const facts = [
-        { label: '所属区县', value: regionName },
-        { label: '结构类型', value: structureType },
-        { label: '建成年代', value: year ? `${year} 年` : '—' },
-        { label: '全长', value: totalLength != null ? `${Number(totalLength).toFixed(0)} m` : '—' }
-    ];
-    if (asset.assetType === 'BRIDGE') {
-        const loadTon = asset.designLoadTon ?? detail.design_load_ton;
-        const deckW = asset.deckWidthM ?? detail.deck_width_m;
-        facts.push({ label: '桥梁限载', value: loadTon != null ? `${Number(loadTon).toFixed(0)} t` : '—' });
-        facts.push({ label: '桥面宽度', value: deckW != null ? `${Number(deckW).toFixed(1)} m` : '—' });
-    } else {
-        const vClr = asset.verticalClearanceM ?? detail.vertical_clearance_m;
-        const hClr = asset.horizontalClearanceM ?? detail.horizontal_clearance_m;
-        facts.push({ label: '竖向净空', value: vClr != null ? `${Number(vClr).toFixed(1)} m` : '—' });
-        facts.push({ label: '横向净空', value: hClr != null ? `${Number(hClr).toFixed(1)} m` : '—' });
-    }
-    return facts;
-}
 
 const selectedMapAsset = computed(() => {
     if (baseLayer.value === 'administrative' || !visibleLayers.assets || selectedAssetId.value == null) return null;
@@ -386,50 +368,48 @@ onMounted(async () => {
         <CommandHeader />
 
         <main class="cm-main">
-            <!-- 左侧面板：数据概览 + 重车通行概况 -->
+            <!-- 左侧面板：数据概览 + 重车通行评估 -->
             <aside class="cm-col cm-col-left">
                 <CommandCard title="数据概览" card-class="cm-card-overview">
                     <template #extra>
-                        <NTag size="small" round :bordered="false" :type="loadingError ? 'error' : 'info'">
-                            {{ loadingError ? '后台离线' : '后台数据' }}
-                        </NTag>
+                        <NTag v-if="loadingError" size="small" round :bordered="false" type="error">后台离线</NTag>
                     </template>
 
                     <div class="cm-hero-kpi">
                         <div class="cm-hero-kpi-left">
-                            <span class="cm-hero-label">行政区数</span>
-                            <strong class="cm-hero-value">
-                                {{ format(dashboard.overview.regionCount) }}<small>个</small>
-                            </strong>
+                            <span class="cm-hero-label">道路总里程</span>
+                            <strong class="cm-hero-value">{{ format(dashboard.overview.roadLengthKm, 1) }}<small>km</small></strong>
                         </div>
-                        <svg class="cm-hero-map-glyph" viewBox="0 0 56 30" aria-hidden="true">
-                            <polygon points="3,12 12,3 23,9 33,2 44,10 53,6 49,25 35,29 24,22 10,27" />
+                        <svg class="cm-viaduct" viewBox="0 0 180 84" fill="none" aria-hidden="true">
+                            <defs>
+                                <linearGradient id="cable" x2="0" y2="1">
+                                    <stop stop-color="#9affff"/><stop offset="1" stop-color="#008bc5"/>
+                                </linearGradient>
+                            </defs>
+                            <g stroke="#178ab5" opacity=".48">
+                                <path d="M5 56L35 38l9 3 24-12 28 12L126 28l17 9 16-7 23 15M0 71l49-13 36 3 49-19 49 20"/>
+                                <path d="M2 79L62 70 94 75 135 64 180 76M51 84l55-6 35 1 42-9"/>
+                            </g>
+                            <g stroke="url(#cable)">
+                                <path v-for="n in 6" :key="n" :d="'M'+(n*12-10)+' '+(64-n*1.6)+' L84 '+(n*4+4)+' L'+(170-n*12)+' '+(48+n*1.1)" opacity=".86"/>
+                                <path d="M77 77L84 4 92 76M118 50l1 16M150 47v10M37 60v11" stroke-width="2.4"/>
+                                <path d="M0 64 180 43M0 69 180 47" stroke-width="2"/>
+                                <path d="M0 66 180 45" stroke-dasharray="3 3" stroke-width="2"/>
+                            </g>
                         </svg>
                     </div>
-
                     <div class="cm-kpi-grid">
-                        <article class="cm-kpi-tile">
-                            <span>道路总数</span>
-                            <strong>{{ format(dashboard.overview.roadCount) }}<small>条</small></strong>
-                        </article>
-                        <article class="cm-kpi-tile">
-                            <span>道路总里程</span>
-                            <strong>{{ format(dashboard.overview.roadLengthKm, 1) }}<small>km</small></strong>
-                        </article>
-                        <article class="cm-kpi-tile">
-                            <span>桥梁总数</span>
-                            <strong>{{ format(dashboard.overview.bridgeCount) }}<small>座</small></strong>
-                        </article>
-                        <article class="cm-kpi-tile">
-                            <span>隧道总数</span>
-                            <strong>{{ format(dashboard.overview.tunnelCount) }}<small>座</small></strong>
+                        <article v-for="stat in stats" :key="stat.key" class="cm-kpi-tile">
+                            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path :d="stat.path"/></svg>
+                            <span>{{ stat.name }}</span>
+                            <strong>{{ format(dashboard.overview[stat.key]) }}<small>{{ stat.unit }}</small></strong>
                         </article>
                     </div>
                 </CommandCard>
 
                 <CommandCard title="重车通行概况" card-class="cm-card-heavy">
                     <template #extra>
-                        <NTag size="small" round :bordered="false" type="info">基准重车实时判定</NTag>
+                        <NTag size="small" round :bordered="false" type="info">基准车辆</NTag>
                     </template>
 
                     <div class="cm-vehicle-bar">
@@ -551,34 +531,28 @@ onMounted(async () => {
                                     placeholder="搜索行政区"
                                     aria-label="搜索行政区"
                                 />
-                                <button type="submit" class="cm-search-btn" title="搜索" aria-label="搜索行政区">⌕</button>
+                                <button type="submit" class="cm-search-btn" title="搜索" aria-label="搜索行政区"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
                             </form>
                         </div>
 
-                        <!-- 地图左下角：图例 + 上下文按钮 + 底图切换（竖直一上一下叠放） -->
+                        <!-- 地图左下角：底图与上下文按钮一上一下（底图在上，指标/图层在下），右侧展示图例 -->
                         <div class="cm-map-bottom-left">
-                            <div
-                                v-if="baseLayer === 'administrative' && indicator"
-                                class="cm-map-legend"
-                                :aria-label="`${indicatorLabel}连续颜色图例`"
-                            >
-                                <span>低 0</span>
-                                <i class="cm-gradient-bar is-low"></i>
-                                <span>50 中</span>
-                                <i class="cm-gradient-bar is-high"></i>
-                                <span>100 高</span>
-                            </div>
-                            <div v-else-if="baseLayer === 'administrative'" class="cm-map-legend">
-                                悬停区县查看详情 · 点击指标可为区划着色
-                            </div>
-                            <div v-else-if="visibleLayers.assets" class="cm-map-legend" aria-label="桥隧通行状态图例">
-                                <span class="cm-legend-dot-item"><i class="is-pass"></i>可通行</span>
-                                <span class="cm-legend-dot-item"><i class="is-conditional"></i>条件通行</span>
-                                <span class="cm-legend-dot-item"><i class="is-blocked"></i>禁止通行</span>
-                                <span class="cm-legend-dot-item"><i class="is-pending"></i>待核查</span>
-                            </div>
-
                             <div class="cm-switcher-bar">
+                                <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
+                                    <button
+                                        v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
+                                        :key="mode[0]"
+                                        type="button"
+                                        role="radio"
+                                        class="cm-pill-btn"
+                                        :class="{ 'is-active': baseLayer === mode[0] }"
+                                        :aria-checked="baseLayer === mode[0]"
+                                        @click="setBaseLayer(mode[0])"
+                                    >
+                                        {{ mode[1] }}
+                                    </button>
+                                </div>
+
                                 <div v-if="baseLayer === 'administrative'" class="cm-pill-group" aria-label="行政区指标">
                                     <button
                                         v-for="item in indicatorOptions"
@@ -612,31 +586,30 @@ onMounted(async () => {
                                         桥梁隧道
                                     </button>
                                 </div>
+                            </div>
 
-                                <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
-                                    <button
-                                        v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
-                                        :key="mode[0]"
-                                        type="button"
-                                        role="radio"
-                                        class="cm-pill-btn"
-                                        :class="{ 'is-active': baseLayer === mode[0] }"
-                                        :aria-checked="baseLayer === mode[0]"
-                                        @click="setBaseLayer(mode[0])"
-                                    >
-                                        {{ mode[1] }}
-                                    </button>
-                                </div>
+                            <div
+                                v-if="baseLayer === 'administrative' && indicator"
+                                class="cm-map-legend"
+                                :aria-label="`${indicatorLabel}连续颜色图例`"
+                            >
+                                <span>低 0</span>
+                                <i class="cm-gradient-bar is-low"></i>
+                                <span>50 中</span>
+                                <i class="cm-gradient-bar is-high"></i>
+                                <span>100 高</span>
+                            </div>
+                            <div v-else-if="baseLayer !== 'administrative' && visibleLayers.assets" class="cm-map-legend" aria-label="桥隧通行状态图例">
+                                <span class="cm-legend-dot-item"><i class="is-pass"></i>可通行</span>
+                                <span class="cm-legend-dot-item"><i class="is-conditional"></i>条件通行</span>
+                                <span class="cm-legend-dot-item"><i class="is-blocked"></i>禁止通行</span>
+                                <span class="cm-legend-dot-item"><i class="is-pending"></i>待核查</span>
                             </div>
                         </div>
 
                         <!-- 地图右下角：仅保留 放大、缩小、恢复 -->
                         <div class="cm-map-bottom-right">
-                            <div class="cm-map-tools">
-                                <button type="button" title="放大" aria-label="放大" @click="mapRef.zoomIn()">＋</button>
-                                <button type="button" title="缩小" aria-label="缩小" @click="mapRef.zoomOut()">−</button>
-                                <button type="button" title="复位" aria-label="复位" @click="mapRef.reset()">⌂</button>
-                            </div>
+                            <MapTools @zoom-in="mapRef?.zoomIn()" @zoom-out="mapRef?.zoomOut()" @reset="mapRef?.reset()" />
                         </div>
                     </div>
                 </section>
@@ -648,7 +621,7 @@ onMounted(async () => {
                         <span>灾害动态</span>
                     </div>
                     <div class="cm-ticker-viewport">
-                        <div class="cm-ticker-track">
+                        <div class="cm-ticker-track" :class="{ 'is-still': !dashboard.hazardNotices?.length }">
                             <span v-for="n in tickerNotices" :key="'a-' + n.id" class="cm-ticker-item">
                                 {{ n.text }}
                             </span>
@@ -744,11 +717,33 @@ onMounted(async () => {
                     </template>
 
                     <div v-if="!assistantStageCollapsed" class="cm-assistant-stage">
-                        <div class="cm-assistant-avatar">韧安助手</div>
+                        <div class="cm-assistant-avatar" aria-label="韧安助手">
+                            <svg viewBox="0 0 88 84" fill="none" aria-hidden="true">
+                                <defs>
+                                    <linearGradient id="visor" x2=".2" y2="1">
+                                        <stop stop-color="#e8ffff"/><stop offset=".56" stop-color="#96e9ff"/><stop offset="1" stop-color="#388cd6"/>
+                                    </linearGradient>
+                                    <linearGradient id="aiBody" x2="0" y2="1">
+                                        <stop stop-color="#318cc4"/><stop offset="1" stop-color="#071d38"/>
+                                    </linearGradient>
+                                </defs>
+                                <ellipse cx="44" cy="72" rx="38" ry="9" stroke="#038abc"/>
+                                <ellipse cx="44" cy="70" rx="30" ry="6" fill="#169eda55" stroke="#6bf5ff"/>
+                                <path d="M22 67q1-15 22-15t22 15q-20 10-44 0Z" fill="url(#visor)" />
+                                <path d="M44 17V8" stroke="#66ecff" stroke-width="2"/>
+                                <circle cx="44" cy="7" r="3" fill="#8bffff"/>
+                                <rect x="11" y="28" width="66" height="18" rx="7" fill="#00b8ee" stroke="#7cecff"/>
+                                <rect x="16" y="14" width="56" height="43" rx="19" fill="url(#visor)"/>
+                                <rect x="21" y="22" width="46" height="30" rx="14" fill="url(#aiBody)" stroke="#ccffff"/>
+                                <path d="M33 34v5m22-5v5" stroke="#83ffff" stroke-width="4.5" stroke-linecap="round"/>
+                                <path d="M40 42q4 4 8 0" stroke="#91faff" stroke-width="2" stroke-linecap="round"/>
+                                <path d="M9 12v10M4 17h10M75 2v8M71 6h8" stroke="#6aeafa" stroke-width="1.5"/>
+                            </svg>
+                        </div>
                         <div class="cm-assistant-bubble">您好，我可以介绍平台功能和评估模块，并协助查询桥隧与路网韧性数据。</div>
                     </div>
 
-                    <div class="cm-chat-box">
+                    <div class="cm-chat-box" :hidden="chat.length === 1">
                         <button
                             type="button"
                             class="cm-chat-toggle"
@@ -769,9 +764,9 @@ onMounted(async () => {
                     </div>
 
                     <div class="cm-prompt-row">
-                        <button type="button" class="cm-prompt-btn" @click="ask('platform', '平台有哪些功能？')">平台有哪些功能？</button>
-                        <button type="button" class="cm-prompt-btn" @click="ask('map', '地图颜色代表什么？')">地图颜色代表什么？</button>
-                        <button type="button" class="cm-prompt-btn" @click="ask('heavy', '如何进行重车评估？')">如何进行重车评估？</button>
+                        <button type="button" class="cm-prompt-btn" @click="ask('platform', '平台有哪些功能？')">平台功能</button>
+                        <button type="button" class="cm-prompt-btn" @click="ask('map', '地图颜色代表什么？')">地图图例</button>
+                        <button type="button" class="cm-prompt-btn" @click="ask('heavy', '如何进行重车评估？')">重车评估</button>
                     </div>
 
                     <form class="cm-chat-input-row" @submit.prevent="ask('', message)">

@@ -1,36 +1,49 @@
 <script setup>
+import MapTools from '../components/command/MapTools.vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import ScreenShell from '../components/command/ScreenShell.vue';
 import CommandHeader from '../components/command/CommandHeader.vue';
 import TransportMap from '../components/TransportMap.vue';
-import MapLayerControl from '../components/MapLayerControl.vue';
 import VehicleProfileDialog from '../components/VehicleProfileDialog.vue';
 import HeavyAssessmentDialog from '../components/HeavyAssessmentDialog.vue';
 import MapAssetCard from '../components/MapAssetCard.vue';
 import AssetDetailModal from '../components/AssetDetailModal.vue';
 import { useMapPanelResize } from '../composables/useMapPanelResize.js';
 import { useVehicleProfiles } from '../composables/useVehicleProfiles.js';
-import { api } from '../services/api.js';
+import { adminApi, api } from '../services/api.js';
 import { PASSABILITY, statusLabel, vehicleSnapshot } from '../services/heavyAssessment.js';
+import { searchLocalPlaces } from '../constants/chongqingPlaces.js';
+import { buildAssetFacts } from '../utils/assetFacts.js';
 import { usePlatformStore } from '../stores/platform.js';
 import '../styles/route-planning.css';
 
 const platform = usePlatformStore();
 const { mapData } = storeToRefs(platform);
 const form = reactive({ originLongitude: '', originLatitude: '', destinationLongitude: '', destinationLatitude: '' });
+const placeQuery = reactive({ origin: '', destination: '' });
+const placeOptions = reactive({ origin: [], destination: [] });
+const activePlaceField = ref('');
+let placeBlurTimer = null;
+const placeTimers = { origin: null, destination: null };
 const result = ref(null), loading = ref(false), error = ref(''), mapError = ref('');
-const pickMode = ref(''), mapRef = ref(), layerOpen = ref(false), logs = ref([]);
+const pickMode = ref(''), mapRef = ref(), logs = ref([]);
 const layers = reactive({ regions:true, labels:false, route:true, roads:true, assets:true });
-const layerItems = [{key:'regions',label:'行政边界'},{key:'labels',label:'区县名称标签'},
-    {key:'route',label:'路网',detail:'规划路线'},{key:'roads',label:'背景路网'},{key:'assets',label:'沿线桥隧'}];
+const overlayToggleItems = [
+    { key: 'route', label: '规划路线' },
+    { key: 'roads', label: '背景路网' },
+    { key: 'assets', label: '沿线桥隧' },
+    { key: 'regions', label: '行政边界' },
+    { key: 'labels', label: '区县名' }
+];
 const centerCol = ref(), bottomTab = ref('summary');
-const { bottomHeight, maxHeight, startResize, resizeBottom } = useMapPanelResize(centerCol, mapRef, 210);
+const { bottomHeight, maxHeight, startResize, resizeBottom } = useMapPanelResize(centerCol, mapRef, 160);
 const statusFilter = ref('ALL');
 const { profiles, selectedId:vehicleProfileId, selectedProfile:vehicle, error:vehicleError, save:saveVehicleProfile } = useVehicleProfiles();
 const vehicleDialogOpen = ref(false);
 const assessmentDialogOpen = ref(false), assessmentAsset = ref(null), assessments = ref({});
 const cardAssetId = ref(null), detailAssetId = ref(null);
+const assetDetailCache = reactive({});
 const batchLoading = ref(false);
 const continuityResult = ref(null), continuityLoading = ref(false), continuityAvoidedAssets = ref([]), continuityNotice = ref('');
 const assessmentTab = ref('overview');
@@ -101,6 +114,7 @@ const routeAssets = computed(() => {
     return [...merged.values()];
 });
 const cardAsset = computed(() => routeAssets.value.find(a => String(a.id) === String(cardAssetId.value)) || null);
+const cardBasicFacts = computed(() => cardAsset.value ? buildAssetFacts(cardAsset.value, assetDetailCache[String(cardAsset.value.id)]) : []);
 const detailHeavyAssessment = computed(() => detailAssetId.value == null ? null : (assessments.value[String(detailAssetId.value)] || null));
 const format = (value, digits = 0) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits });
 const groups = computed(() => [
@@ -157,16 +171,63 @@ function onMapClick(point) {
     const prefix = pickMode.value;
     form[prefix + 'Longitude'] = Number(point.longitude.toFixed(7));
     form[prefix + 'Latitude'] = Number(point.latitude.toFixed(7));
+    placeQuery[prefix] = '';
     pickMode.value = '';
     addLog((prefix === 'origin' ? '起点' : '终点') + '已从地图选取');
 }
+async function fetchPlaceOptions(field, q) {
+    try {
+        const res = await api(`/heavy/places?q=${encodeURIComponent(q || '')}&limit=10`);
+        if (Array.isArray(res?.items)) {
+            placeOptions[field] = res.items;
+            return;
+        }
+    } catch {
+        // 后台未重启或临时不可用时降级为本机地标+已加载区县/桥隧检索
+    }
+    placeOptions[field] = searchLocalPlaces(q, { regions: mapData.value.regions, assets: mapData.value.assets }, 10);
+}
+function openPlaceSearch(field) {
+    clearTimeout(placeBlurTimer);
+    activePlaceField.value = field;
+    fetchPlaceOptions(field, placeQuery[field]);
+}
+function onPlaceInput(field) {
+    clearTimeout(placeTimers[field]);
+    activePlaceField.value = field;
+    const text = placeQuery[field];
+    placeTimers[field] = setTimeout(() => fetchPlaceOptions(field, text), 160);
+}
+function closePlaceSearchDelayed() {
+    clearTimeout(placeBlurTimer);
+    placeBlurTimer = setTimeout(() => { activePlaceField.value = ''; }, 160);
+}
+function selectPlace(field, option) {
+    if (!option) return;
+    clearTimeout(placeBlurTimer);
+    form[field + 'Longitude'] = Number(Number(option.longitude).toFixed(6));
+    form[field + 'Latitude'] = Number(Number(option.latitude).toFixed(6));
+    placeQuery[field] = option.name;
+    activePlaceField.value = '';
+    mapRef.value?.focusGently(Number(option.latitude), Number(option.longitude));
+    addLog(`${field === 'origin' ? '起点' : '终点'}已定位：${option.name}`);
+}
+function pickFirstPlace(field) {
+    const first = placeOptions[field]?.[0];
+    if (first) selectPlace(field, first);
+}
 function swap() {
     const { originLongitude, originLatitude } = form;
+    const origText = placeQuery.origin;
     form.originLongitude = form.destinationLongitude; form.originLatitude = form.destinationLatitude;
     form.destinationLongitude = originLongitude; form.destinationLatitude = originLatitude;
+    placeQuery.origin = placeQuery.destination;
+    placeQuery.destination = origText;
 }
 function reset() {
     Object.keys(form).forEach(key => { form[key] = ''; });
+    placeQuery.origin = ''; placeQuery.destination = '';
+    activePlaceField.value = '';
     clearResult(); assessments.value={}; scenarioId.value=newScenarioId(); pickMode.value = ''; mapRef.value?.reset(); addLog('已清空起终点与规划结果');
 }
 async function run() {
@@ -277,12 +338,19 @@ async function runContinuityPlan() {
         continuityLoading.value = false;
     }
 }
-function focusAsset(asset) { const id = asset.id ?? asset.assetId; selectedAsset.value=id; cardAssetId.value=id; assessmentTab.value='detail'; mapRef.value?.focusGently(asset.focusLatitude, asset.focusLongitude); }
+async function focusAsset(asset) {
+    const id = asset.id ?? asset.assetId;
+    selectedAsset.value = id; cardAssetId.value = id; assessmentTab.value = 'detail';
+    mapRef.value?.focusGently(asset.focusLatitude, asset.focusLongitude);
+    if (!assetDetailCache[String(id)]) {
+        try { assetDetailCache[String(id)] = await adminApi(`/assets/${id}`); } catch { /* 静默降级 */ }
+    }
+}
 function setOverlay(name, checked) { layers[name]=checked; if(name!=='labels') mapRef.value?.toggleLayer(name,checked); }
 function setBase(value) { base.value = value; mapRef.value?.setBase(value); }
 async function loadMap() {
     mapError.value = '';
-    try { await Promise.all([platform.loadMap('roads'), platform.loadMap('regions')]); }
+    try { await Promise.all([platform.loadMap('roads'), platform.loadMap('regions'), platform.loadMap('assets')]); }
     catch (e) { mapError.value = '背景路网加载失败：' + e.message; }
 }
 onMounted(loadMap);
@@ -298,10 +366,42 @@ onMounted(loadMap);
         <h2 class="tech-panel-title">路径规划</h2>
         <fieldset :disabled="loading">
           <template v-for="(item,index) in [{key:'origin',label:'起点'},{key:'destination',label:'终点'}]" :key="item.key">
-            <div class="route-endpoint-line"><strong>{{ item.label }}</strong>
-              <input v-model="form[item.key+'Longitude']" type="number" step="any" min="-180" max="180" placeholder="经度" :aria-label="item.label+'经度'">
-              <input v-model="form[item.key+'Latitude']" type="number" step="any" min="-90" max="90" placeholder="纬度" :aria-label="item.label+'纬度'">
-              <button type="button" :class="{'is-active':pickMode===item.key}" :aria-pressed="pickMode===item.key" @click="togglePick(item.key)">{{ pickMode===item.key ? '取消选点' : '地图选点' }}</button>
+            <div class="route-endpoint-group">
+              <div class="route-place-box">
+                <strong>{{ item.label }}</strong>
+                <div class="route-place-input-wrap">
+                  <input
+                    v-model="placeQuery[item.key]"
+                    type="text"
+                    autocomplete="off"
+                    placeholder="搜索地名 / 区县 / 道路 / 桥隧"
+                    :aria-label="item.label+'地名搜索'"
+                    @focus="openPlaceSearch(item.key)"
+                    @input="onPlaceInput(item.key)"
+                    @blur="closePlaceSearchDelayed"
+                    @keydown.enter.prevent="pickFirstPlace(item.key)"
+                  >
+                  <div v-if="activePlaceField===item.key && placeOptions[item.key].length" class="route-place-dropdown" role="listbox">
+                    <button
+                      v-for="opt in placeOptions[item.key]"
+                      :key="opt.category+':'+opt.name"
+                      type="button"
+                      class="route-place-item"
+                      role="option"
+                      @mousedown.prevent="selectPlace(item.key, opt)"
+                    >
+                      <span class="route-place-tag">{{ opt.category }}</span>
+                      <strong>{{ opt.name }}</strong>
+                      <small>{{ opt.subtitle }}</small>
+                    </button>
+                  </div>
+                </div>
+                <button type="button" :class="{'is-active':pickMode===item.key}" :aria-pressed="pickMode===item.key" @click="togglePick(item.key)">{{ pickMode===item.key ? '取消选点' : '地图选点' }}</button>
+              </div>
+              <div class="route-endpoint-line">
+                <input v-model="form[item.key+'Longitude']" type="number" step="any" min="-180" max="180" placeholder="经度" :aria-label="item.label+'经度'">
+                <input v-model="form[item.key+'Latitude']" type="number" step="any" min="-90" max="90" placeholder="纬度" :aria-label="item.label+'纬度'">
+              </div>
             </div>
             <div v-if="index===0" class="route-swap-row"><button type="button" title="交换起终点" aria-label="交换起终点" @click="swap">⇅</button></div>
           </template>
@@ -323,14 +423,23 @@ onMounted(loadMap);
     <section ref="centerCol" class="heavy-center-column route-center">
       <section class="heavy-map-panel">
         <TransportMap ref="mapRef" :roads="mapData.roads" :regions="mapData.regions" :assets="routeAssets" :route-endpoints="endpoints" :pick-mode="pickMode" :selected-asset-id="selectedAsset" :interactive-regions="false" :outline-regions="true" :show-region-labels="layers.labels" :region-indicator="''" :default-layer-visibility="{regions:true,roads:true,assets:true}" :center="[30.2,107.5]" :zoom="8" @map-click="onMapClick" @asset-click="focusAsset" />
-        <div class="cm-map-top">
-          <div class="heavy-map-caption"><span class="pulse-dot"></span>{{ result ? result.message : '请选择起终点 · 路线将叠加显示在背景路网上' }}</div>
+        <div v-if="pickMode || mapError" class="cm-map-top">
           <div class="cm-map-top-center">
             <div v-if="pickMode" class="route-pick-banner" role="status">点击地图选择{{ pickMode==='origin'?'起点':'终点' }}<button @click="pickMode=''">取消</button></div>
             <div v-if="mapError" class="route-map-error">{{ mapError }} <button @click="loadMap">重试</button></div>
           </div>
         </div>
         <div class="cm-map-bottom-left">
+          <div class="cm-switcher-bar">
+            <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
+              <button v-for="mode in [['satellite','卫星地图'],['electronic','电子地图']]" :key="mode[0]" type="button" role="radio" class="cm-pill-btn" :class="{'is-active':base===mode[0]}" :aria-checked="base===mode[0]" @click="setBase(mode[0])">{{ mode[1] }}</button>
+            </div>
+            <div class="cm-pill-group" aria-label="业务图层开关">
+              <button v-for="ov in overlayToggleItems" :key="ov.key" type="button" class="cm-pill-btn" :class="{'is-active':layers[ov.key]}" :aria-pressed="layers[ov.key]" @click="setOverlay(ov.key, !layers[ov.key])">{{ ov.label }}</button>
+            </div>
+          </div>
+        </div>
+        <div class="cm-map-bottom-center">
           <div class="route-map-legend">
             <template v-if="continuityResult?.reachable">
               <span><i class="route-orig-dashed-key"></i>原最短路径</span>
@@ -340,22 +449,11 @@ onMounted(loadMap);
             <span><i class="route-snap-key"></i>节点匹配连接</span>
             <span>设施状态由规则实时判定</span>
           </div>
-          <div class="cm-switcher-bar">
-            <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
-              <button v-for="mode in [['satellite','卫星地图'],['electronic','电子地图']]" :key="mode[0]" type="button" role="radio" class="cm-pill-btn" :class="{'is-active':base===mode[0]}" :aria-checked="base===mode[0]" @click="setBase(mode[0])">{{ mode[1] }}</button>
-            </div>
-          </div>
         </div>
         <div class="cm-map-bottom-right">
-          <div class="heavy-map-tools">
-            <button title="放大" aria-label="放大" @click="mapRef?.zoomIn()">＋</button>
-            <button title="缩小" aria-label="缩小" @click="mapRef?.zoomOut()">−</button>
-            <button title="复位" aria-label="复位" @click="mapRef?.reset()">⌂</button>
-            <button title="图层" aria-label="图层" :aria-expanded="layerOpen" @click="layerOpen=!layerOpen">▱</button>
-          </div>
+          <MapTools @zoom-in="mapRef?.zoomIn()" @zoom-out="mapRef?.zoomOut()" @reset="mapRef?.reset()" />
         </div>
-        <MapLayerControl :open="layerOpen" :base="base" :overlays="layers" :items="layerItems" @base-change="setBase" @overlay-change="setOverlay($event.key,$event.checked)" @close="layerOpen=false" />
-        <MapAssetCard :asset="cardAsset" :status="cardAsset ? effectiveStatus(cardAsset) : 'PENDING_DATA'" :subtitle="cardAsset ? sourceLabel(cardAsset) : ''" evaluate-label="通行评估" @detail="detailAssetId = cardAsset.id" @evaluate="openAssessment(cardAsset)" @close="cardAssetId = null" />
+        <MapAssetCard :asset="cardAsset" :status="cardAsset ? effectiveStatus(cardAsset) : 'PENDING_DATA'" :subtitle="cardAsset ? sourceLabel(cardAsset) : ''" :basic-facts="cardBasicFacts" :show-detail-action="false" evaluate-label="通行评估" @evaluate="openAssessment(cardAsset)" @close="cardAssetId = null" />
       </section>
       <div class="disaster-y-resizer route-y-resizer" role="separator" aria-label="调整地图与底部面板高度" aria-orientation="horizontal" tabindex="0"
            :aria-valuenow="Math.round(bottomHeight)" :aria-valuemin="120" :aria-valuemax="Math.round(maxHeight)"
@@ -409,7 +507,7 @@ onMounted(loadMap);
           </div>
         </div>
         <div class="route-status-filters"><button v-for="status in statusOptions" :key="status.key" :class="['status-'+status.key,{'is-active':statusFilter===status.key}]" :aria-pressed="statusFilter===status.key" @click="statusFilter=status.key"><span><i></i>{{ status.label }}</span><strong>{{ status.count }}</strong></button></div>
-        <div class="route-assessment-note"><strong>{{ !result ? '等待路径规划' : '沿线已保存 '+result.assets.filter(a=>assessmentOf(a)).length+' 处通行评估' }}</strong><p>点击状态筛选左侧清单；单设施判定依据桥梁限载/桥面宽与隧道净空。</p></div>
+        <div class="route-assessment-note"><strong>{{ !result ? '等待路径规划' : `已评估 ${result.assets.filter(a=>assessmentOf(a)).length} / ${result.assets.length} 处` }}</strong></div>
         </template>
         <div v-else class="route-single-assessment">
           <select v-model="selectedAsset" aria-label="选择沿线设施"><option :value="null">选择桥梁或隧道</option><option v-for="asset in result?.assets||[]" :key="asset.id" :value="asset.id">{{ asset.assetName }}</option></select>
@@ -419,7 +517,7 @@ onMounted(loadMap);
           </template><p v-else class="empty-tip">选择设施查看或发起单独评估</p>
         </div>
       </section>
-      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot" :class="{ 'is-ready': result?.reachable && !blockedRouteAssets.length, 'is-blocked': blockedRouteAssets.length > 0 }"></span>{{ !result?.reachable ? '等待基础路径规划' : blockedRouteAssets.length ? `沿线检出 ${blockedRouteAssets.length} 处禁行设施` : '限载限界规则已接入' }}</div><p>{{ continuityNotice || '将沿线判定为「禁止通行」的桥隧设为禁行，基于真实路网重算保通绕行路线。' }}</p><div class="route-continuity-actions"><button type="button" class="is-primary" :disabled="!result?.reachable || loading || batchLoading || continuityLoading" @click="runContinuityPlan">{{ continuityLoading ? '重算保通中…' : '执行保通路径规划' }}</button><button v-if="continuityResult" type="button" class="route-clear-detour" @click="clearContinuityPlan">清除对比</button></div></section>
+      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot" :class="{ 'is-ready': result?.reachable && !blockedRouteAssets.length, 'is-blocked': blockedRouteAssets.length > 0 }"></span>{{ !result?.reachable ? '等待路径规划' : blockedRouteAssets.length ? `检出 ${blockedRouteAssets.length} 处禁行设施` : '规则已就绪' }}</div><p>{{ continuityNotice || '自动避开「禁止通行」桥隧，基于真实路网重算绕行路线。' }}</p><div class="route-continuity-actions"><button type="button" class="is-primary" :disabled="!result?.reachable || loading || batchLoading || continuityLoading" @click="runContinuityPlan">{{ continuityLoading ? '重算保通中…' : '执行保通路径规划' }}</button><button v-if="continuityResult" type="button" class="route-clear-detour" @click="clearContinuityPlan">清除对比</button></div></section>
     </aside>
   </main>
   <VehicleProfileDialog :open="vehicleDialogOpen" :profile="vehicle" :error="vehicleError" @close="vehicleDialogOpen=false" @save="saveVehicle" />

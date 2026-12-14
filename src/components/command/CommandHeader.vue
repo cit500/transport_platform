@@ -57,35 +57,33 @@ async function onAdminSelect(key) {
 
 <template>
     <header class="cm-header">
-        <svg class="cm-header-svg" viewBox="0 0 1920 124" preserveAspectRatio="none" aria-hidden="true">
+        <svg class="cm-header-svg" viewBox="0 0 1920 112" preserveAspectRatio="none" aria-hidden="true">
             <defs>
-                <linearGradient id="cm-hdr-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="#0d294d" stop-opacity="0.92" />
-                    <stop offset="100%" stop-color="#061428" stop-opacity="0.72" />
+                <linearGradient id="cm-edge">
+                    <stop stop-color="#186282" stop-opacity=".1" />
+                    <stop offset=".43" stop-color="#33889e" />
+                    <stop offset=".76" stop-color="#7adcf3" />
+                    <stop offset="1" stop-color="#38d9ff" stop-opacity="0" />
                 </linearGradient>
-                <linearGradient id="cm-hdr-crown" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="#2275c7" stop-opacity="0.06" />
-                    <stop offset="28%" stop-color="#2994e6" stop-opacity="0.28" />
-                    <stop offset="50%" stop-color="#38d9f5" stop-opacity="0.34" />
-                    <stop offset="72%" stop-color="#2994e6" stop-opacity="0.28" />
-                    <stop offset="100%" stop-color="#2275c7" stop-opacity="0.06" />
+                <linearGradient id="cm-glass" x2="0" y2="1">
+                    <stop stop-color="#14aede" stop-opacity="0" />
+                    <stop offset="1" stop-color="#158cc0" stop-opacity=".23" />
                 </linearGradient>
-                <linearGradient id="cm-hdr-stroke" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" stop-color="#2068a8" stop-opacity="0.35" />
-                    <stop offset="26%" stop-color="#38d9f5" stop-opacity="0.88" />
-                    <stop offset="50%" stop-color="#9cf2ff" stop-opacity="1" />
-                    <stop offset="74%" stop-color="#38d9f5" stop-opacity="0.88" />
-                    <stop offset="100%" stop-color="#2068a8" stop-opacity="0.35" />
-                </linearGradient>
+                <g id="cm-wing">
+                    <path fill="url(#cm-glass)" d="M482 0H960V64H635L617 51H533Z" />
+                    <g fill="none" stroke="url(#cm-edge)">
+                        <path d="M184 6H484L529 51H615L634 64H960" />
+                        <path d="M0 70H411L433 55H612L631 68H960" opacity=".5"/>
+                        <path d="M40 85H413L432 98H518" />
+                        <path d="M450 103H534L543 94" opacity=".55" />
+                    </g>
+                    <path d="M534 51H616L635 64H736" fill="none" stroke="#48dcff" stroke-width="2"/>
+                    <path d="M403 70H412L434 55H485" fill="none" stroke="#5bc8ed" stroke-width="2"/>
+                    <path d="M465 85h9l-7 9h-9zm15 0h9l-7 9h-9zm15 0h9l-7 9h-9z" fill="#3cb5db" opacity=".65"/>
+                </g>
             </defs>
-            <path d="M0 0 H1920 V64 H1374 L1346 73 H574 L546 64 H0 Z" fill="url(#cm-hdr-fill)" />
-            <path d="M560 0 H1360 L1338 73 H582 Z" fill="url(#cm-hdr-crown)" />
-            <path d="M0 64 H546 L574 73 H1346 L1374 64 H1920" fill="none" stroke="url(#cm-hdr-stroke)" stroke-width="1.6" />
-            <path d="M840 73 H1080" stroke="#7ff1ff" stroke-width="3" stroke-linecap="round" />
-            <g stroke="#38d9f5" stroke-width="2" stroke-opacity="0.55">
-                <path d="M512 56 l8 -10 M524 56 l8 -10 M536 56 l8 -10" />
-                <path d="M1384 56 l-8 -10 M1396 56 l-8 -10 M1408 56 l-8 -10" />
-            </g>
+            <use href="#cm-wing" />
+            <use href="#cm-wing" transform="translate(1920 0) scale(-1 1)" />
         </svg>
 
         <!-- 左翼：单位名称 + 右侧天气 -->
@@ -97,8 +95,7 @@ async function onAdminSelect(key) {
             </svg>
             <div class="cm-brand-row">
                 <strong>招商局重庆交通科研设计院有限公司</strong>
-                <i class="cm-brand-sep" aria-hidden="true"></i>
-                <span class="cm-brand-weather">🌦 重庆 · 多云 26℃</span>
+                <span class="cm-brand-weather"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19h12a4 4 0 1 0-1-7.9 6 6 0 0 0-11.6 1A3.5 3.5 0 0 0 6 19Z"/><path d="M14 6a4.5 4.5 0 0 1 7 4M16 2v1m6 1-1 1"/></svg>重庆 · 多云 26℃</span>
             </div>
         </div>
 
@@ -110,10 +107,6 @@ async function onAdminSelect(key) {
         <!-- 右翼：日期、时钟与管理员菜单 -->
         <div class="cm-hdr-right">
             <div class="cm-clock" aria-label="系统时间">
-                <svg class="cm-clock-cal" viewBox="0 0 24 24" aria-hidden="true">
-                    <rect x="3" y="4" width="18" height="17" rx="2" />
-                    <path d="M8 2v4M16 2v4M3 10h18" />
-                </svg>
                 <span class="cm-clock-date">{{ date }}</span>
                 <strong class="cm-clock-time">{{ time }}</strong>
             </div>
@@ -142,6 +135,7 @@ async function onAdminSelect(key) {
             <button
                 v-for="item in navItems"
                 :key="item.name"
+                :aria-current="active === item.name ? 'page' : undefined"
                 type="button"
                 class="cm-subnav-btn"
                 :class="{ 'is-active': active === item.name }"

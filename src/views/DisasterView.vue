@@ -1,11 +1,11 @@
 <script setup>
+import MapTools from '../components/command/MapTools.vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import ScreenShell from '../components/command/ScreenShell.vue';
 import CommandHeader from '../components/command/CommandHeader.vue';
 import TransportMap from '../components/TransportMap.vue';
-import MapLayerControl from '../components/MapLayerControl.vue';
 import { useMapPanelResize } from '../composables/useMapPanelResize.js';
 import HazardSourcePanel from '../components/disaster/HazardSourcePanel.vue';
 import AssetEvaluatePanel from '../components/disaster/AssetEvaluatePanel.vue';
@@ -14,8 +14,9 @@ import AssetDetailModal from '../components/AssetDetailModal.vue';
 import DisasterEvaluateModal from '../components/disaster/DisasterEvaluateModal.vue';
 import MapAssetCard from '../components/MapAssetCard.vue';
 import FragilityCurveChart from '../components/disaster/FragilityCurveChart.vue';
-import { api } from '../services/api.js';
+import { adminApi, api } from '../services/api.js';
 import { passabilityLabel } from '../constants/assetDictionary.js';
+import { buildAssetFacts } from '../utils/assetFacts.js';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
 
 const platform = usePlatformStore();
@@ -45,6 +46,7 @@ const evalModalError = ref('');
 const selectedAssetId = ref(null);
 const modalAssetId = ref(null);
 const cardAssetId = ref(null);
+const assetDetailCache = reactive({});
 const curves = ref([]);
 const curveModel = ref(null);
 const bottom = ref('result');
@@ -53,7 +55,6 @@ const mapRef = ref();
 const saveDialog = reactive({ open: false, name: '', saving: false });
 
 // ------------------------------------------------------------------ 地图图层
-const layerOpen = ref(false);
 const baseType = ref('satellite');            // 卫星 / 电子，不提供无底图模式
 const regionLabels = ref(false);              // 区县名称标签（默认关闭，保持原视图）
 const overlays = reactive({ regions: true, roads: true, assets: true });
@@ -76,9 +77,7 @@ function focusHazard() {
 
 // 地图区与底部指标栏之间的可拖拽分隔
 const centerCol = ref();
-const { bottomHeight, maxHeight, startResize, resizeBottom } = useMapPanelResize(centerCol, mapRef);
-const layerItems = computed(() => [{key:'regions',label:'行政边界'},{key:'labels',label:'区县名称标签'},
-    {key:'roads',label:'路网'}, {key:'assets',label:'桥隧标记'}]);
+const { bottomHeight, maxHeight, startResize, resizeBottom } = useMapPanelResize(centerCol, mapRef, 176);
 
 const hazardLabel = computed(() => (mode.value === 'EARTHQUAKE' ? '地震' : '泥石流'));
 const DS_TEXT = ['基本完好', '轻微损伤', '中等损伤', '严重损伤', '毁坏'];
@@ -172,6 +171,9 @@ const cardAsset = computed(() => {
     if (!base && !res) return null;
     return { ...(base || {}), ...(res || {}), id: Number(cardAssetId.value), assetId: Number(cardAssetId.value) };
 });
+const cardBasicFacts = computed(() => cardAsset.value
+    ? buildAssetFacts(cardAsset.value, assetDetailCache[String(cardAsset.value.assetId)])
+    : []);
 const modalAssetBase = computed(() =>
     assetsWithDistance.value.find((a) => Number(a.assetId) === Number(modalAssetId.value)) || null);
 const modalAssetResult = computed(() =>
@@ -311,7 +313,7 @@ function addLog(text) {
 
 // ------------------------------------------------------------------ 地图交互
 
-function focusAndShowCard(target) {
+async function focusAndShowCard(target) {
     const id = typeof target === 'object' ? Number(target?.assetId ?? target?.id) : Number(target);
     if (!Number.isFinite(id)) return;
     cardAssetId.value = id;
@@ -320,6 +322,9 @@ function focusAndShowCard(target) {
         || (typeof target === 'object' ? target : null);
     if (base?.latitude != null && base?.longitude != null) {
         mapRef.value?.focusGently(base.latitude, base.longitude);
+    }
+    if (!assetDetailCache[String(id)]) {
+        try { assetDetailCache[String(id)] = await adminApi(`/assets/${id}`); } catch { /* 静默降级 */ }
     }
 }
 
@@ -641,23 +646,15 @@ onMounted(async () => {
                               :region-indicator="''" :show-region-labels="regionLabels"
                               @map-click="onMapClick" @asset-click="onAssetClick" />
                 <div class="map-grid-overlay"></div>
-                <div class="cm-map-top">
-                    <div class="heavy-map-caption">
-                        <span class="pulse-dot"></span>
-                        <span>{{ hazardLabel }}评估 · {{ mergedSummary?.level || '待评估' }}</span>
-                    </div>
-                    <div v-if="pickMode" class="map-pick-banner">
-                        {{ `在地图上点击选取${hazardLabel}源位置` }}
-                        <button class="text-action" @click="pickMode = ''">取消</button>
+                <div v-if="pickMode" class="cm-map-top">
+                    <div class="cm-map-top-center">
+                        <div class="map-pick-banner">
+                            {{ `在地图上点击选取${hazardLabel}源位置` }}
+                            <button class="text-action" @click="pickMode = ''">取消</button>
+                        </div>
                     </div>
                 </div>
                 <div class="cm-map-bottom-left">
-                    <div class="cm-map-legend" aria-label="桥隧通行状态图例">
-                        <span class="map-legend-item"><i class="legend-pass" style="background:#2dd496"></i>可通行</span>
-                        <span class="map-legend-item"><i class="legend-conditional" style="background:#f59e42"></i>条件通行</span>
-                        <span class="map-legend-item"><i class="legend-blocked" style="background:#f45d6d"></i>禁止通行</span>
-                        <span class="map-legend-item"><i class="legend-pending" style="background:#7696b3"></i>待核查</span>
-                    </div>
                     <div class="cm-switcher-bar">
                         <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
                             <button v-for="modeItem in [['satellite', '卫星地图'], ['electronic', '电子地图']]"
@@ -666,25 +663,36 @@ onMounted(async () => {
                                     :aria-checked="baseType === modeItem[0]"
                                     @click="setBaseLayer(modeItem[0])">{{ modeItem[1] }}</button>
                         </div>
+                        <div class="cm-pill-group" aria-label="业务图层开关">
+                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': overlays.roads }"
+                                    :aria-pressed="overlays.roads" @click="setOverlay('roads', !overlays.roads)">背景路网</button>
+                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': overlays.assets }"
+                                    :aria-pressed="overlays.assets" @click="setOverlay('assets', !overlays.assets)">桥隧标记</button>
+                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': overlays.regions }"
+                                    :aria-pressed="overlays.regions" @click="setOverlay('regions', !overlays.regions)">区县边界</button>
+                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': regionLabels }"
+                                    :aria-pressed="regionLabels" @click="setOverlay('labels', !regionLabels)">区名</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="cm-map-bottom-center">
+                    <div class="cm-map-legend" aria-label="桥隧通行状态图例">
+                        <span class="map-legend-item"><i class="legend-pass" style="background:#2dd496"></i>可通行</span>
+                        <span class="map-legend-item"><i class="legend-conditional" style="background:#f59e42"></i>条件通行</span>
+                        <span class="map-legend-item"><i class="legend-blocked" style="background:#f45d6d"></i>禁止通行</span>
+                        <span class="map-legend-item"><i class="legend-pending" style="background:#7696b3"></i>待核查</span>
                     </div>
                 </div>
                 <div class="cm-map-bottom-right">
-                    <div class="heavy-map-tools">
-                        <button title="放大地图" aria-label="放大地图" @click="mapRef.zoomIn()">＋</button>
-                        <button title="缩小地图" aria-label="缩小地图" @click="mapRef.zoomOut()">−</button>
-                        <button title="聚焦灾害源" aria-label="聚焦灾害源" @click="focusHazard">⌂</button>
-                        <button title="图层控制" aria-label="图层控制" :aria-expanded="layerOpen"
-                                @click="layerOpen = !layerOpen">▱</button>
-                    </div>
+                    <MapTools @zoom-in="mapRef?.zoomIn()" @zoom-out="mapRef?.zoomOut()" @reset="focusHazard" hazard />
                 </div>
-                <MapLayerControl :open="layerOpen" :base="baseType" :overlays="{...overlays,labels:regionLabels}" :items="layerItems"
-                                 @base-change="setBaseLayer" @overlay-change="setOverlay($event.key,$event.checked)" @close="layerOpen=false" />
                 <MapAssetCard :asset="cardAsset"
                               :status="cardAsset?.passabilityStatus || 'PENDING_DATA'"
                               :subtitle="`距灾害源 ${cardAsset?.distanceKm != null ? Number(cardAsset.distanceKm).toFixed(1) + ' km' : '--'} · ${cardAsset?.damageState || '未评估'}`"
+                              :basic-facts="cardBasicFacts"
+                              :show-detail-action="false"
                               :evaluate-label="`${hazardLabel}评估`"
                               :evaluating="cardAsset?.assetType === 'TUNNEL' ? tunnelLoading : bridgeLoading"
-                              @detail="inspectAsset(cardAsset)"
                               @evaluate="openEvalModal(cardAsset)"
                               @close="cardAssetId = null" />
             </section>
