@@ -119,12 +119,6 @@ const resolvedModel = computed(() => {
     return { name: props.modelHint || '尚未确定', version: '--', evaluated: false };
 });
 
-const heavySourceLabel = computed(() => {
-    const h = props.heavyAssessment;
-    if (!h) return '';
-    return h.source === 'MANUAL_OVERRIDE' || h.source === 'MANUAL_SIMULATION' ? '人工调整' : '规则判定';
-});
-
 function onKeydown(event) {
     if (props.assetId != null && event.key === 'Escape') {
         event.preventDefault();
@@ -273,7 +267,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
                         <strong :class="'pass-status-' + heavyAssessment.effectiveStatus">
                             {{ passabilityLabel(heavyAssessment.effectiveStatus) }}
                         </strong>
-                        <span>判定来源</span><strong>{{ heavySourceLabel }}</strong>
                         <span>评估车辆</span><strong>{{ heavyAssessment.vehicle?.profileName || '--' }}</strong>
                         <span>记录编号</span><strong>{{ heavyAssessment.savedAssessmentId ? `#${heavyAssessment.savedAssessmentId}` : '未保存' }}</strong>
                         <span>判定依据</span><strong>{{ heavyAssessment.overrideReason || heavyAssessment.explanation || '--' }}</strong>

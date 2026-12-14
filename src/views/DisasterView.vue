@@ -55,7 +55,7 @@ const mapRef = ref();
 const saveDialog = reactive({ open: false, name: '', saving: false });
 
 // ------------------------------------------------------------------ 地图图层
-const baseType = ref('satellite');            // 卫星 / 电子，不提供无底图模式
+const baseType = ref('electronic');           // 电子 / 卫星，默认电子地图
 const regionLabels = ref(false);              // 区县名称标签（默认关闭，保持原视图）
 const overlays = reactive({ regions: true, roads: true, assets: true });
 
@@ -657,7 +657,7 @@ onMounted(async () => {
                 <div class="cm-map-bottom-left">
                     <div class="cm-switcher-bar">
                         <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
-                            <button v-for="modeItem in [['satellite', '卫星地图'], ['electronic', '电子地图']]"
+                            <button v-for="modeItem in [['electronic', '电子地图'], ['satellite', '卫星地图']]"
                                     :key="modeItem[0]" type="button" role="radio" class="cm-pill-btn"
                                     :class="{ 'is-active': baseType === modeItem[0] }"
                                     :aria-checked="baseType === modeItem[0]"

@@ -47,5 +47,11 @@ export function useMapPanelResize(container, mapRef, initialHeight = 230) {
         update(bottomHeight.value);
     });
     onBeforeUnmount(() => { stop(); observer?.disconnect(); cancelAnimationFrame(frame); });
-    return { bottomHeight, maxHeight, startResize, resizeBottom: delta => update(bottomHeight.value + delta) };
+    return {
+        bottomHeight,
+        maxHeight,
+        startResize,
+        resizeBottom: delta => update(bottomHeight.value + delta),
+        setBottomHeight: value => update(value)
+    };
 }

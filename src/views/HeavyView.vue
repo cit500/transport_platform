@@ -1,6 +1,6 @@
 <script setup>
 import MapTools from '../components/command/MapTools.vue';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import ScreenShell from '../components/command/ScreenShell.vue';
 import CommandHeader from '../components/command/CommandHeader.vue';
@@ -28,16 +28,8 @@ let placeBlurTimer = null;
 const placeTimers = { origin: null, destination: null };
 const result = ref(null), loading = ref(false), error = ref(''), mapError = ref('');
 const pickMode = ref(''), mapRef = ref(), logs = ref([]);
-const layers = reactive({ regions:true, labels:false, route:true, roads:true, assets:true });
-const overlayToggleItems = [
-    { key: 'route', label: '规划路线' },
-    { key: 'roads', label: '背景路网' },
-    { key: 'assets', label: '沿线桥隧' },
-    { key: 'regions', label: '行政边界' },
-    { key: 'labels', label: '区县名' }
-];
-const centerCol = ref(), bottomTab = ref('summary');
-const { bottomHeight, maxHeight, startResize, resizeBottom } = useMapPanelResize(centerCol, mapRef, 160);
+const centerCol = ref(), bottomTab = ref('summary'), bottomTabsRef = ref(null), bottomInnerRef = ref(null);
+const { bottomHeight, maxHeight, startResize, resizeBottom, setBottomHeight } = useMapPanelResize(centerCol, mapRef, 142);
 const statusFilter = ref('ALL');
 const { profiles, selectedId:vehicleProfileId, selectedProfile:vehicle, error:vehicleError, save:saveVehicleProfile } = useVehicleProfiles();
 const vehicleDialogOpen = ref(false);
@@ -53,11 +45,6 @@ const selectedAssessment = computed(() => selectedAsset.value == null ? null : a
 const selectedFacility = computed(() => result.value?.assets?.find(a => String(a.id)===String(selectedAsset.value)) || null);
 function assessmentOf(asset) { return assessments.value[String(asset.id)]; }
 function effectiveStatus(asset) { return assessmentOf(asset)?.effectiveStatus || 'PENDING_DATA'; }
-function sourceLabel(asset) {
-    const item = assessmentOf(asset);
-    if (!item) return '尚未评估';
-    return item.source === 'MANUAL_OVERRIDE' || item.source === 'MANUAL_SIMULATION' ? '人工调整' : '规则判定';
-}
 function openAssessment(asset) {
     if(loading.value)return;
     const id = asset.id ?? asset.assetId;
@@ -67,8 +54,7 @@ function openAssessment(asset) {
 }
 function saveAssessment(saved) {
     assessments.value={...assessments.value,[String(saved.assetId)]:saved};
-    const srcText = saved.source==='MANUAL_OVERRIDE'||saved.source==='MANUAL_SIMULATION' ? '人工调整' : '规则判定';
-    addLog('已保存 '+saved.asset.assetName+'：'+statusLabel(saved.effectiveStatus)+'（'+srcText+'），记录 #'+saved.savedAssessmentId);
+    addLog('已保存 '+saved.asset.assetName+'：'+statusLabel(saved.effectiveStatus)+'，记录 #'+saved.savedAssessmentId);
 }
 function invalidateAssessment(id) {
     const next={...assessments.value}; delete next[String(id)]; assessments.value=next;
@@ -87,8 +73,10 @@ const statusOptions = computed(() => PASSABILITY.map(status => ({...status,
     count:(result.value?.assets||[]).filter(a=>effectiveStatus(a)===status.key).length
 })));
 const filteredAssets = computed(() => (result.value?.assets||[]).filter(a=>statusFilter.value==='ALL'||effectiveStatus(a)===statusFilter.value));
-const base = ref('satellite'), selectedAsset = ref(null);
-const blockedRouteAssets = computed(() => (result.value?.assets || []).filter(a => effectiveStatus(a) === 'BLOCKED'));
+const base = ref('electronic'), selectedAsset = ref(null);
+const blockedRouteAssets = computed(() =>
+    (result.value?.assets || []).filter(a => ['BLOCKED', 'CONDITIONAL'].includes(effectiveStatus(a)))
+);
 const continuityDeltaKm = computed(() => {
     if (!continuityResult.value?.reachable || !result.value?.reachable) return null;
     return Number(continuityResult.value.distanceKm) - Number(result.value.distanceKm);
@@ -98,7 +86,7 @@ const routeAssets = computed(() => {
     for (const a of (result.value?.assets || [])) {
         merged.set(String(a.id), {
             ...a, latitude: a.focusLatitude, longitude: a.focusLongitude, status: effectiveStatus(a),
-            statusLabel:statusLabel(effectiveStatus(a)), assessmentSourceLabel:sourceLabel(a)
+            statusLabel: statusLabel(effectiveStatus(a))
         });
     }
     if (continuityResult.value?.reachable) {
@@ -106,7 +94,7 @@ const routeAssets = computed(() => {
             if (!merged.has(String(a.id))) {
                 merged.set(String(a.id), {
                     ...a, latitude: a.focusLatitude, longitude: a.focusLongitude, status: effectiveStatus(a),
-                    statusLabel:statusLabel(effectiveStatus(a)), assessmentSourceLabel:sourceLabel(a)
+                    statusLabel: statusLabel(effectiveStatus(a))
                 });
             }
         }
@@ -265,7 +253,7 @@ async function runBatchAssess() {
             return saved && saved.source !== 'MANUAL_OVERRIDE' && saved.source !== 'MANUAL_SIMULATION';
         });
     if (!targets.length) {
-        addLog('沿线设施已全部完成人工调整，跳过批量覆盖。');
+        addLog('沿线设施均已完成评估。');
         return;
     }
     batchLoading.value = true;
@@ -306,7 +294,7 @@ async function runContinuityPlan() {
         continuityAvoidedAssets.value = [];
         continuityNotice.value = hasUnevaluated
             ? '沿线尚有未评估桥隧，请先执行「一键批量评估」完成判定。'
-            : '当前最短路径沿线无禁止通行设施，原路径即可通行，无需绕行。';
+            : '当前最短路径沿线无禁止通行或条件通行设施，原路径即可通行，无需绕行。';
         redrawRoutes();
         addLog(continuityNotice.value);
         return;
@@ -325,10 +313,10 @@ async function runContinuityPlan() {
         redrawRoutes();
         if (planned.reachable) {
             const delta = Number(planned.distanceKm) - Number(result.value.distanceKm);
-            continuityNotice.value = `已避开 ${avoided.length} 处禁行设施，绕行里程 ${format(planned.distanceKm, 3)} km（+${format(delta, 3)} km）。`;
+            continuityNotice.value = `已避开 ${avoided.length} 处不可通行设施，绕行里程 ${format(planned.distanceKm, 3)} km（+${format(delta, 3)} km）。`;
             addLog(continuityNotice.value);
         } else {
-            continuityNotice.value = planned.message || '避开禁行设施后起点与终点不连通。';
+            continuityNotice.value = planned.message || '避开不可通行设施后起点与终点不连通。';
             addLog(continuityNotice.value);
         }
     } catch (e) {
@@ -346,14 +334,23 @@ async function focusAsset(asset) {
         try { assetDetailCache[String(id)] = await adminApi(`/assets/${id}`); } catch { /* 静默降级 */ }
     }
 }
-function setOverlay(name, checked) { layers[name]=checked; if(name!=='labels') mapRef.value?.toggleLayer(name,checked); }
 function setBase(value) { base.value = value; mapRef.value?.setBase(value); }
+async function autoFitBottomPanel() {
+    await nextTick();
+    if (!bottomInnerRef.value) return;
+    const tabsH = bottomTabsRef.value?.offsetHeight || 38;
+    const innerH = bottomInnerRef.value.offsetHeight || 0;
+    const cap = bottomTab.value === 'logs' ? 220 : Math.min(maxHeight.value || 420, 360);
+    const target = Math.max(128, Math.min(cap, Math.ceil(tabsH + innerH + 26)));
+    if (Math.abs(target - bottomHeight.value) >= 2) setBottomHeight(target);
+}
+watch([result, continuityResult, bottomTab], autoFitBottomPanel, { flush: 'post' });
 async function loadMap() {
     mapError.value = '';
     try { await Promise.all([platform.loadMap('roads'), platform.loadMap('regions'), platform.loadMap('assets')]); }
     catch (e) { mapError.value = '背景路网加载失败：' + e.message; }
 }
-onMounted(loadMap);
+onMounted(() => { loadMap(); autoFitBottomPanel(); });
 </script>
 
 <template>
@@ -413,7 +410,7 @@ onMounted(loadMap);
         <h2 class="tech-panel-title">{{ group.name }}<span class="route-count">{{ group.items.length }} 处</span></h2>
         <div class="route-facility-scroll">
           <div v-for="(asset,index) in group.items" :key="asset.id" class="route-facility" :class="{'is-selected':selectedAsset===asset.id}">
-            <span class="route-order">{{ index+1 }}</span><button class="route-facility-focus" @click="focusAsset(asset)"><strong>{{ asset.assetName }}<em :class="['route-facility-status','pass-status-'+effectiveStatus(asset)]">{{ statusLabel(effectiveStatus(asset)) }}</em></strong><small>{{ asset.assetCode }} · {{ sourceLabel(asset) }}</small></button>
+            <span class="route-order">{{ index+1 }}</span><button class="route-facility-focus" @click="focusAsset(asset)"><strong>{{ asset.assetName }}<em :class="['route-facility-status','pass-status-'+effectiveStatus(asset)]">{{ statusLabel(effectiveStatus(asset)) }}</em></strong><small>{{ asset.assetCode }}</small></button>
             <button class="route-assess-button" :disabled="loading" @click="openAssessment(asset)">通行评估</button>
           </div>
           <p v-if="!group.items.length" class="empty-tip">{{ !result ? '规划完成后显示沿线清单' : !result.reachable ? '当前无可达路径' : statusFilter!=='ALL' ? '当前筛选条件下无设施' : '本路径未检索到绑定'+(group.type==='BRIDGE'?'桥梁':'隧道') }}</p>
@@ -422,7 +419,7 @@ onMounted(loadMap);
     </aside>
     <section ref="centerCol" class="heavy-center-column route-center">
       <section class="heavy-map-panel">
-        <TransportMap ref="mapRef" :roads="mapData.roads" :regions="mapData.regions" :assets="routeAssets" :route-endpoints="endpoints" :pick-mode="pickMode" :selected-asset-id="selectedAsset" :interactive-regions="false" :outline-regions="true" :show-region-labels="layers.labels" :region-indicator="''" :default-layer-visibility="{regions:true,roads:true,assets:true}" :center="[30.2,107.5]" :zoom="8" @map-click="onMapClick" @asset-click="focusAsset" />
+        <TransportMap ref="mapRef" :roads="mapData.roads" :regions="mapData.regions" :assets="routeAssets" :route-endpoints="endpoints" :pick-mode="pickMode" :selected-asset-id="selectedAsset" :interactive-regions="false" :outline-regions="true" :show-region-labels="false" :region-indicator="''" :default-layer-visibility="{regions:false,roads:true,assets:true}" :center="[30.2,107.5]" :zoom="8" @map-click="onMapClick" @asset-click="focusAsset" />
         <div v-if="pickMode || mapError" class="cm-map-top">
           <div class="cm-map-top-center">
             <div v-if="pickMode" class="route-pick-banner" role="status">点击地图选择{{ pickMode==='origin'?'起点':'终点' }}<button @click="pickMode=''">取消</button></div>
@@ -432,10 +429,7 @@ onMounted(loadMap);
         <div class="cm-map-bottom-left">
           <div class="cm-switcher-bar">
             <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
-              <button v-for="mode in [['satellite','卫星地图'],['electronic','电子地图']]" :key="mode[0]" type="button" role="radio" class="cm-pill-btn" :class="{'is-active':base===mode[0]}" :aria-checked="base===mode[0]" @click="setBase(mode[0])">{{ mode[1] }}</button>
-            </div>
-            <div class="cm-pill-group" aria-label="业务图层开关">
-              <button v-for="ov in overlayToggleItems" :key="ov.key" type="button" class="cm-pill-btn" :class="{'is-active':layers[ov.key]}" :aria-pressed="layers[ov.key]" @click="setOverlay(ov.key, !layers[ov.key])">{{ ov.label }}</button>
+              <button v-for="mode in [['electronic','电子地图'],['satellite','卫星地图']]" :key="mode[0]" type="button" role="radio" class="cm-pill-btn" :class="{'is-active':base===mode[0]}" :aria-checked="base===mode[0]" @click="setBase(mode[0])">{{ mode[1] }}</button>
             </div>
           </div>
         </div>
@@ -446,23 +440,22 @@ onMounted(loadMap);
               <span><i class="route-detour-key"></i>保通绕行路径</span>
             </template>
             <span v-else><i class="route-line-key"></i>最短路径</span>
-            <span><i class="route-snap-key"></i>节点匹配连接</span>
-            <span>设施状态由规则实时判定</span>
           </div>
         </div>
         <div class="cm-map-bottom-right">
           <MapTools @zoom-in="mapRef?.zoomIn()" @zoom-out="mapRef?.zoomOut()" @reset="mapRef?.reset()" />
         </div>
-        <MapAssetCard :asset="cardAsset" :status="cardAsset ? effectiveStatus(cardAsset) : 'PENDING_DATA'" :subtitle="cardAsset ? sourceLabel(cardAsset) : ''" :basic-facts="cardBasicFacts" :show-detail-action="false" evaluate-label="通行评估" @evaluate="openAssessment(cardAsset)" @close="cardAssetId = null" />
+        <MapAssetCard :asset="cardAsset" :status="cardAsset ? effectiveStatus(cardAsset) : 'PENDING_DATA'" :basic-facts="cardBasicFacts" :show-detail-action="false" evaluate-label="通行评估" @evaluate="openAssessment(cardAsset)" @close="cardAssetId = null" />
       </section>
       <div class="disaster-y-resizer route-y-resizer" role="separator" aria-label="调整地图与底部面板高度" aria-orientation="horizontal" tabindex="0"
            :aria-valuenow="Math.round(bottomHeight)" :aria-valuemin="120" :aria-valuemax="Math.round(maxHeight)"
            @pointerdown="startResize" @keydown.up.prevent="resizeBottom(20)" @keydown.down.prevent="resizeBottom(-20)"><i></i><i></i><i></i></div>
       <section class="tech-panel route-summary-panel" :style="{height:bottomHeight+'px'}">
-        <div class="bottom-tabs route-bottom-tabs" role="tablist" aria-label="路径信息页签">
+        <div ref="bottomTabsRef" class="bottom-tabs route-bottom-tabs" role="tablist" aria-label="路径信息页签">
           <button v-for="tab in [['summary','路径方案信息'],['network','路网与计算状态'],['logs','评估日志']]" :id="'route-tab-'+tab[0]" :key="tab[0]" role="tab" :aria-selected="bottomTab===tab[0]" :aria-controls="'route-panel-'+tab[0]" :class="{'is-active':bottomTab===tab[0]}" @click="bottomTab=tab[0]">{{ tab[1] }}</button>
         </div>
         <div v-if="bottomTab==='summary'" id="route-panel-summary" class="route-bottom-content" role="tabpanel" aria-labelledby="route-tab-summary">
+        <div ref="bottomInnerRef" class="route-bottom-inner">
         <div class="route-stat-grid">
           <article><span>路径总长度</span><strong>{{ format(result?.distanceKm,3) }}<small> km</small></strong></article>
           <article><span>途经路网边</span><strong>{{ result?.reachable ? result.edgeCount : '—' }}<small> 条</small></strong></article>
@@ -474,19 +467,22 @@ onMounted(loadMap);
         <div v-if="continuityResult" class="route-continuity-summary" :class="{ 'is-unreachable': !continuityResult.reachable }">
           <template v-if="continuityResult.reachable">
             <strong>保通绕行路径已生成 · {{ format(continuityResult.distanceKm, 3) }} km（里程增量 +{{ format(continuityDeltaKm, 3) }} km）</strong>
-            <p>已绕开 {{ continuityAvoidedAssets.length }} 处禁行设施：{{ continuityAvoidedAssets.map(a => a.assetName).join('、') }}</p>
+            <p>已绕开 {{ continuityAvoidedAssets.length }} 处不可通行设施：{{ continuityAvoidedAssets.map(a => a.assetName).join('、') }}</p>
           </template>
           <template v-else>
             <strong>保通绕行不可达</strong>
-            <p>{{ continuityResult.message }}（禁行设施：{{ continuityAvoidedAssets.map(a => a.assetName).join('、') }}）</p>
+            <p>{{ continuityResult.message }}（不可通行设施：{{ continuityAvoidedAssets.map(a => a.assetName).join('、') }}）</p>
           </template>
         </div>
         </div>
+        </div>
         <div v-else-if="bottomTab==='network'" id="route-panel-network" class="route-bottom-content" role="tabpanel" aria-labelledby="route-tab-network">
+          <div ref="bottomInnerRef" class="route-bottom-inner">
           <div class="route-network-status"><i :class="{'is-ready':result?.reachable}"></i>{{ loading ? '正在规划' : error ? '规划失败' : result ? result.message : '等待规划' }}</div>
           <dl class="route-network-grid"><div><dt>网络节点数</dt><dd>{{ format(result?.network.nodeCount) }}</dd></div><div><dt>网络道路边数</dt><dd>{{ format(result?.network.edgeCount) }}</dd></div><div><dt>首建拓扑</dt><dd>{{ format(result?.network.buildMs,1) }} ms</dd></div><div><dt>节点匹配</dt><dd>{{ format(result?.timings.snapMs,2) }} ms</dd></div><div><dt>服务端总耗时</dt><dd>{{ format(result?.timings.totalMs,1) }} ms</dd></div></dl>
+          </div>
         </div>
-        <div v-else id="route-panel-logs" class="route-bottom-content route-log-scroll" role="tabpanel" aria-labelledby="route-tab-logs"><p v-for="log in logs" :key="log.id"><time>{{ log.time }}</time>{{ log.text }}</p><p v-if="!logs.length" class="empty-tip">尚无评估日志</p></div>
+        <div v-else id="route-panel-logs" class="route-bottom-content route-log-scroll" role="tabpanel" aria-labelledby="route-tab-logs"><div ref="bottomInnerRef" class="route-bottom-inner"><p v-for="log in logs" :key="log.id"><time>{{ log.time }}</time>{{ log.text }}</p><p v-if="!logs.length" class="empty-tip">尚无评估日志</p></div></div>
       </section>
     </section>
     <aside class="heavy-column route-right">
@@ -511,13 +507,13 @@ onMounted(loadMap);
         </template>
         <div v-else class="route-single-assessment">
           <select v-model="selectedAsset" aria-label="选择沿线设施"><option :value="null">选择桥梁或隧道</option><option v-for="asset in result?.assets||[]" :key="asset.id" :value="asset.id">{{ asset.assetName }}</option></select>
-          <template v-if="selectedFacility"><h3>{{ selectedFacility.assetName }}</h3><strong :class="'pass-status-'+effectiveStatus(selectedFacility)">{{ statusLabel(effectiveStatus(selectedFacility)) }}</strong><small>{{ sourceLabel(selectedFacility) }}</small>
-            <dl v-if="selectedAssessment"><dt>规则判定结论</dt><dd>{{ statusLabel(selectedAssessment.algorithmStatus) }}</dd><dt>评估车辆</dt><dd>{{ selectedAssessment.vehicle.profileName }}</dd><dt>记录编号</dt><dd>#{{ selectedAssessment.savedAssessmentId }}</dd></dl>
+          <template v-if="selectedFacility"><h3>{{ selectedFacility.assetName }}</h3><strong :class="'pass-status-'+effectiveStatus(selectedFacility)">{{ statusLabel(effectiveStatus(selectedFacility)) }}</strong>
+            <dl v-if="selectedAssessment"><dt>评估结论</dt><dd>{{ statusLabel(selectedAssessment.effectiveStatus) }}</dd><dt>评估车辆</dt><dd>{{ selectedAssessment.vehicle.profileName }}</dd><dt>记录编号</dt><dd>#{{ selectedAssessment.savedAssessmentId }}</dd></dl>
             <p>{{ selectedAssessment?.overrideReason || selectedAssessment?.explanation || '该设施尚未评估。' }}</p><button @click="openAssessment(selectedFacility)">打开评估详情</button>
           </template><p v-else class="empty-tip">选择设施查看或发起单独评估</p>
         </div>
       </section>
-      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot" :class="{ 'is-ready': result?.reachable && !blockedRouteAssets.length, 'is-blocked': blockedRouteAssets.length > 0 }"></span>{{ !result?.reachable ? '等待路径规划' : blockedRouteAssets.length ? `检出 ${blockedRouteAssets.length} 处禁行设施` : '规则已就绪' }}</div><p>{{ continuityNotice || '自动避开「禁止通行」桥隧，基于真实路网重算绕行路线。' }}</p><div class="route-continuity-actions"><button type="button" class="is-primary" :disabled="!result?.reachable || loading || batchLoading || continuityLoading" @click="runContinuityPlan">{{ continuityLoading ? '重算保通中…' : '执行保通路径规划' }}</button><button v-if="continuityResult" type="button" class="route-clear-detour" @click="clearContinuityPlan">清除对比</button></div></section>
+      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot" :class="{ 'is-ready': result?.reachable && !blockedRouteAssets.length, 'is-blocked': blockedRouteAssets.length > 0 }"></span>{{ !result?.reachable ? '等待路径规划' : blockedRouteAssets.length ? `检出 ${blockedRouteAssets.length} 处不可通行设施（含条件通行）` : '沿线可通行' }}</div><p>{{ continuityNotice || '将「禁止通行」「条件通行」桥隧均视为不可通行，基于真实路网重算绕行路线。' }}</p><div class="route-continuity-actions"><button type="button" class="is-primary" :disabled="!result?.reachable || loading || batchLoading || continuityLoading" @click="runContinuityPlan">{{ continuityLoading ? '重算保通中…' : '执行保通路径规划' }}</button><button v-if="continuityResult" type="button" class="route-clear-detour" @click="clearContinuityPlan">清除对比</button></div></section>
     </aside>
   </main>
   <VehicleProfileDialog :open="vehicleDialogOpen" :profile="vehicle" :error="vehicleError" @close="vehicleDialogOpen=false" @save="saveVehicle" />

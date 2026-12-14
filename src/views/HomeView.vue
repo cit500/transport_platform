@@ -540,7 +540,7 @@ onMounted(async () => {
                             <div class="cm-switcher-bar">
                                 <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
                                     <button
-                                        v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
+                                        v-for="mode in [['administrative', '行政区划'], ['electronic', '电子地图'], ['satellite', '卫星地图']]"
                                         :key="mode[0]"
                                         type="button"
                                         role="radio"

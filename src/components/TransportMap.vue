@@ -19,7 +19,7 @@ const props = defineProps({
         type: Object,
         default: () => ({ regions: true, roads: true, assets: true })
     },
-    defaultBase: { type: String, default: 'satellite' },
+    defaultBase: { type: String, default: 'electronic' },
     decoratedRegions: { type: Boolean, default: false },
     outlineRegions: { type: Boolean, default: false },
     regionIndicator: { type: String, default: 'resilienceIndex' },
@@ -220,19 +220,32 @@ function renderAssets() {
     if (!map) return;
     assetLayer?.clearLayers();
     assetLayer ||= L.layerGroup();
+    const stemLevels = [28, 52, 76];
+    let calloutIdx = 0;
     props.assets.forEach((asset) => {
         if (asset.latitude == null || asset.longitude == null) return;
+        const status = asset.status || 'PENDING_DATA';
         const selected = props.selectedAssetId != null && String(asset.id ?? asset.assetId) === String(props.selectedAssetId);
         const icon = L.divIcon({
             className: 'heavy-asset-marker-wrap',
-            html: `<span class="asset-marker status-${asset.status || 'PENDING_DATA'}${selected ? ' is-selected' : ''}">${asset.assetType === 'BRIDGE' ? '桥' : '隧'}</span>`,
+            html: `<span class="asset-marker status-${status}${selected ? ' is-selected' : ''}">${asset.assetType === 'BRIDGE' ? '桥' : '隧'}</span>`,
             iconSize: [19, 19], iconAnchor: [10, 10]
         });
         const marker = L.marker([Number(asset.latitude), Number(asset.longitude)], { icon }).addTo(assetLayer);
         const name = escapeHtml(asset.assetName || asset.name || '交通设施');
-        marker.bindTooltip(asset.statusLabel
-            ? name + '<br>' + escapeHtml(asset.statusLabel) + ' · ' + escapeHtml(asset.assessmentSourceLabel || '')
-            : name, { permanent: Boolean(asset.statusLabel), direction: 'top', className: asset.statusLabel ? 'heavy-passability-tooltip' : '' });
+        if (asset.statusLabel) {
+            const tier = calloutIdx++ % stemLevels.length;
+            const stemPx = stemLevels[tier];
+            const bubbleHtml = `<div class="heavy-callout-bubble status-${status}"><span class="heavy-callout-name">${name}</span><span class="heavy-callout-status">${escapeHtml(asset.statusLabel)}</span></div>`;
+            marker.bindTooltip(bubbleHtml, {
+                permanent: true,
+                direction: 'top',
+                offset: [0, -(10 + stemPx)],
+                className: `heavy-callout-tooltip stem-${tier}`
+            });
+        } else {
+            marker.bindTooltip(name, { direction: 'top' });
+        }
         marker.on('click', () => emit('asset-click', asset));
     });
     if (layerVisibility.assets && !map.hasLayer(assetLayer)) assetLayer.addTo(map);

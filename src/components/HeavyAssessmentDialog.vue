@@ -39,7 +39,7 @@ const filledSecondaryCount = computed(() => secondaryParameters.value.filter((it
 const manual = computed(() => assessment.value && effectiveStatus.value !== assessment.value.algorithmStatus);
 const dirty = computed(() => assessment.value && (!assessment.value.savedAssessmentId
     || effectiveStatus.value !== assessment.value.effectiveStatus || (manual.value ? reason.value.trim() : '') !== (assessment.value.overrideReason || '')));
-const phaseLabel = computed(() => ({loading:'正在读取设施档案',running:'正在执行限载限界规则判定',saving:'正在保存评估结果',done:'评估已完成',saved:'结果已保存',idle:'参数已就绪',failed:'操作失败'})[phase.value]);
+const phaseLabel = computed(() => ({loading:'正在读取设施档案',running:'正在执行限载限界校核',saving:'正在保存评估结果',done:'评估已完成',saved:'结果已保存',idle:'参数已就绪',failed:'操作失败'})[phase.value]);
 function requestClose() {
     if (busy.value) return;
     if (dirty.value) { discardPrompt.value=true; return; }
@@ -98,13 +98,13 @@ async function run(keepOverride) {
 }
 async function save() {
     if(!assessment.value||busy.value)return;
-    if(manual.value && !reason.value.trim()) { error.value='人工调整请填写理由'; return; }
     const session=version; phase.value='saving'; error.value='';
     try {
         const saved=await api('/heavy/assessment-saves',{method:'POST',signal:controller.signal,body:JSON.stringify({
             draftToken:assessment.value.draftToken, savedAssessmentId:assessment.value.savedAssessmentId,
             scenarioId:props.scenarioId,vehicle:selectedVehicle,
-            overrideStatus:manual.value?effectiveStatus.value:null,overrideReason:reason.value.trim()
+            overrideStatus:manual.value?effectiveStatus.value:null,
+            overrideReason:manual.value ? (reason.value.trim() || '手动修改通行状态') : ''
         })});
         if(session!==version)return;
         assessment.value=saved; phase.value='saved'; emit('saved',saved); emit('close');
@@ -121,12 +121,12 @@ onBeforeUnmount(() => { version++; controller?.abort(); document.removeEventList
       <div class="unified-modal-title">
         <strong id="heavy-assessment-title">{{ asset.assetName }} · 通行评估</strong>
         <span class="status-pill" :class="asset.assetType === 'TUNNEL' ? 'is-tunnel' : 'is-bridge'">{{ assetTypeLabel(asset.assetType) }}</span>
-        <span class="status-pill is-ok">规则判定 · 限载限界校核</span>
+        <span class="status-pill is-ok">限载限界校核</span>
       </div>
       <button ref="closeButton" class="unified-modal-close" :disabled="busy" aria-label="关闭通行评估弹窗" @click="requestClose">×</button>
     </header>
     <div class="unified-modal-body">
-      <p class="assessment-rule-note">依据桥梁限载/桥面宽与隧道净空参数执行确定性规则校核，支持人工复核调整并保存。</p>
+      <p class="assessment-rule-note">依据桥梁限载/桥面宽与隧道净空参数执行校核，可直接修改通行状态并保存。</p>
       <div class="assessment-parameter-columns">
         <section><h3>本次重车参数</h3><p>{{ selectedVehicle?.profileName }}</p><dl><template v-for="[key,label,unit] in vehicleFields" :key="key"><dt>{{ label }}</dt><dd>{{ selectedVehicle?.[key] }} {{ unit }}</dd></template></dl></section>
         <section><h3>{{ asset.assetType==='BRIDGE'?'桥梁':'隧道' }}核心参数</h3><p>{{ asset.assetCode || '读取中…' }}</p><dl>
@@ -143,17 +143,17 @@ onBeforeUnmount(() => { version++; controller?.abort(); document.removeEventList
         </details>
         </section>
       </div>
-      <section class="assessment-progress-section"><div><strong>{{ phaseLabel }}</strong><span>{{ progress }}%</span></div><progress :value="progress" max="100" :aria-label="phaseLabel"></progress><small>读取参数 → 限载限界规则校核 → 查看结论 → 保存；进度按实际请求阶段更新。</small></section>
+      <section class="assessment-progress-section"><div><strong>{{ phaseLabel }}</strong><span>{{ progress }}%</span></div><progress :value="progress" max="100" :aria-label="phaseLabel"></progress><small>读取参数 → 限载限界校核 → 查看结论 → 保存。</small></section>
       <section v-if="assessment" class="assessment-conclusion">
-        <div><span>规则判定结论</span><strong :class="'pass-status-'+assessment.algorithmStatus">{{ statusLabel(assessment.algorithmStatus) }}</strong><small>{{ assessment.evaluatedAt?.replace('T',' ').slice(0,19) }} UTC</small></div>
+        <div><span>评估结论</span><strong :class="'pass-status-'+assessment.algorithmStatus">{{ statusLabel(assessment.algorithmStatus) }}</strong><small>{{ assessment.evaluatedAt?.replace('T',' ').slice(0,19) }} UTC</small></div>
         <p>{{ assessment.explanation }}</p>
         <p v-if="assessment.recommendedAction" class="assessment-action">处置建议：{{ assessment.recommendedAction }}</p>
-        <div class="assessment-manual-controls"><label>当前有效状态<select v-model="effectiveStatus" :disabled="busy" aria-label="当前有效通行状态"><option v-for="s in PASSABILITY" :key="s.key" :value="s.key">{{ s.label }}</option></select></label><button class="unified-modal-btn" :disabled="busy" @click="restore">恢复规则结论</button></div>
-        <label v-if="manual" class="assessment-reason">人工调整理由<textarea v-model="reason" :disabled="busy" maxlength="500" rows="2" placeholder="填写本次任务下调整状态的理由"></textarea></label>
-        <p class="assessment-effective">保存后生效：<strong :class="'pass-status-'+effectiveStatus">{{ statusLabel(effectiveStatus) }}</strong> · {{ manual?'人工调整':'规则判定' }}<span v-if="dirty"> · 尚未保存</span></p>
+        <div class="assessment-manual-controls"><label>当前有效状态<select v-model="effectiveStatus" :disabled="busy" aria-label="当前有效通行状态"><option v-for="s in PASSABILITY" :key="s.key" :value="s.key">{{ s.label }}</option></select></label><button class="unified-modal-btn" :disabled="busy" @click="restore">恢复默认结论</button></div>
+        <label v-if="manual" class="assessment-reason">修改说明（选填）<textarea v-model="reason" :disabled="busy" maxlength="500" rows="2" placeholder="可选，填写修改通行状态的说明"></textarea></label>
+        <p class="assessment-effective">保存后生效：<strong :class="'pass-status-'+effectiveStatus">{{ statusLabel(effectiveStatus) }}</strong><span v-if="dirty"> · 尚未保存</span></p>
       </section>
       <p v-if="error" class="assessment-error" role="alert">{{ error }}</p>
-      <div v-if="rerunPrompt" class="assessment-confirm" role="alert"><p>重新评估将按当前设施与车辆参数重新计算。如何处理当前人工调整及未保存结果？</p><button class="unified-modal-btn" @click="run(false)">重新计算并清除调整</button><button v-if="manual" class="unified-modal-btn" @click="run(true)">重新计算并保留调整</button><button class="unified-modal-btn" @click="rerunPrompt=false">取消</button></div>
+      <div v-if="rerunPrompt" class="assessment-confirm" role="alert"><p>重新评估将按当前设施与车辆参数重新计算，是否覆盖当前修改？</p><button class="unified-modal-btn" @click="run(false)">重新计算并覆盖</button><button v-if="manual" class="unified-modal-btn" @click="run(true)">重新计算并保留修改</button><button class="unified-modal-btn" @click="rerunPrompt=false">取消</button></div>
       <div v-if="discardPrompt" class="assessment-confirm" role="alert"><p>当前结果或调整尚未保存，是否放弃？</p><button class="unified-modal-btn" @click="discardPrompt=false">继续编辑</button><button class="unified-modal-btn" @click="$emit('close')">放弃并关闭</button></div>
     </div>
     <footer class="unified-modal-foot"><span>{{ assessment?.savedAssessmentId ? '已保存记录 #'+assessment.savedAssessmentId : '保存后才同步清单与地图' }}</span><button class="unified-modal-btn" :disabled="busy" @click="requestClose">返回</button><button class="unified-modal-btn" :disabled="busy||!context" @click="start">{{ assessment?'重新评估':'开始评估' }}</button><button class="unified-modal-btn is-primary" :disabled="busy||!assessment||!dirty" @click="save">{{ phase==='saving'?'保存中…':'保存结果' }}</button></footer>
