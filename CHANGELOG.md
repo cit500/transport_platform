@@ -12,7 +12,7 @@
 
 - **登录界面与组件复用**：将重庆日夜双模登录组件接入 `src/components/login/` 与 `LoginView.vue`，保留重庆实景背景、日夜切换、三项业务气泡弹窗、记住账号、密码显隐与动态波浪；支持初版空账密/任意账密一键直登首页。
 - **后端会话鉴权**：新增 `AuthProperties`、`AuthService`、`AuthInterceptor`、`WebMvcConfig` 与 `AuthController`（`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`），基于 `HttpOnly` Cookie（兼容 Bearer Token）保护全量 `/api/**` 业务与管理接口，全员统一 `ADMIN` 角色并支持空闲/绝对过期失效。
-- **前端路由守卫与退出联动**：新增 `useAuthStore`、`/login` 公开路由与 `router.beforeEach` 全局守卫，未登录自动重定向登录页并保留回跳目标，刷新自动恢复会话，401 会话过期统一清理缓存跳转登录；`PlatformHeader.vue` 展示当前用户名并新增「退出登录」。
+- **前端路由守卫与退出联动**：新增 `useAuthStore`、`/login` 公开路由与 `router.beforeEach` 全局守卫，未登录自动重定向登录页，登录成功后统一跳转平台首页，刷新自动恢复会话，401 会话过期统一清理缓存跳转登录；`PlatformHeader.vue` 展示当前用户名并新增「退出登录」。
 
 ## 2026-12-14 · 灾害交互新版、重车保通绕行与首页补参图例
 

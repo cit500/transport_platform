@@ -32,8 +32,7 @@ setUnauthorizedHandler(async () => {
         if (hadSession) {
             ui.toast('登录状态已过期，请重新登录', 'warn');
         }
-        const query = current.fullPath && current.fullPath !== '/' ? { redirect: current.fullPath } : {};
-        await router.replace({ name: 'login', query });
+        await router.replace({ name: 'login' });
     } finally {
         handlingUnauthorized = false;
     }
