@@ -61,8 +61,11 @@
 .route-vehicle-details strong { display:block; font-size:16px; font-weight:500; color:#bad6e6; margin-top:5px; }
 .route-vehicle-details small { font-size:10px; color:#6d94ae; }
 .route-edit-vehicle { width:100%; height:32px; border:1px solid #2f657e; border-radius:3px; color:#98cedf; background:#0a2c41; font-size:12px; }
-.route-assessment-header { display:flex; align-items:center; justify-content:space-between; font-size:12px; color:#82a4bb; margin:2px 0 12px; }
+.route-assessment-header { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; color:#82a4bb; margin:2px 0 12px; }
 .route-assessment-header button { border:0; background:transparent; color:#668ea7; padding:2px 0; font-size:11px; }
+.route-assessment-actions { display:flex; align-items:center; gap:8px; }
+.route-assessment-actions .route-batch-btn { padding:4px 9px; border:1px solid #348da8; border-radius:3px; background:#146079; color:#e6f8ff; font-size:11px; }
+.route-assessment-actions .route-batch-btn:hover:not(:disabled) { border-color:#45d4ee; color:#fff; }
 .route-status-filters { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .route-status-filters button { min-width:0; display:flex; justify-content:space-between; align-items:center; height:44px; padding:8px 10px; border:1px solid #25465e; border-radius:3px; background:#081e30; color:#89aabd; font-size:11px; }
 .route-status-filters strong { color:#bfd8e7; font-size:17px; font-weight:500; }
@@ -84,8 +87,21 @@
 .route-single-assessment > button { width:100%; padding:6px; border:1px solid #326079; background:#102e42; color:#a1d7e7; font-size:12px; }
 .heavy-passability-tooltip { color:#bad9e9; background:#061e30ed; border:1px solid #39687f; box-shadow:none; padding:5px 8px; font-size:10px; line-height:1.6; }
 .route-continuity-state { display:flex; align-items:center; gap:8px; color:#86a4bb; font-size:12px; }
-.route-continuity-panel p { font-size:12px; color:#5f829b; line-height:1.8; margin:12px 0; }
-.route-continuity-panel button { width:100%; height:34px; background:#102b3c; border:1px solid #2a5065; color:#80aabd; border-radius:3px; font-size:12px; }
+.route-pending-dot.is-ready { background:#35da87; }
+.route-pending-dot.is-blocked { background:#ff5669; }
+.route-continuity-panel p { font-size:11px; color:#7ea3bb; line-height:1.6; margin:9px 0 11px; }
+.route-continuity-actions { display:flex; gap:8px; }
+.route-continuity-panel button { flex:1; height:34px; background:#102b3c; border:1px solid #2a5065; color:#80aabd; border-radius:3px; font-size:12px; }
+.route-continuity-panel button.is-primary:not(:disabled) { background:#146079; border-color:#348da8; color:#e8f9ff; }
+.route-continuity-panel button.route-clear-detour { flex:0 0 auto; padding:0 10px; color:#b3d1e1; }
+.route-continuity-summary { margin-top:12px; padding:10px 12px; border:1px solid rgba(53,218,135,.42); border-left:3px solid #35da87; border-radius:3px; background:rgba(16,66,52,.28); }
+.route-continuity-summary.is-unreachable { border-color:rgba(255,86,105,.45); border-left-color:#ff5669; background:rgba(88,26,38,.28); }
+.route-continuity-summary strong { display:block; color:#c8f7de; font-size:12px; font-weight:500; }
+.route-continuity-summary.is-unreachable strong { color:#ffb0b8; }
+.route-continuity-summary p { margin:5px 0 0; color:#8bb7a8; font-size:11px; line-height:1.5; }
+.route-continuity-summary.is-unreachable p { color:#d29aa1; }
+.route-orig-dashed-key { display:inline-block; width:23px; border-top:2px dashed #ff7b54; }
+.route-detour-key { display:inline-block; width:23px; border-top:3px solid #35da87; }
 .route-pick-banner,.route-map-error { position:absolute; z-index:650; top:15px; left:15px; right:60px; padding:9px 12px; border:1px solid #3ba6c1; background:#062a40ed; color:#9deeff; font-size:13px; }
 .route-pick-banner button { float:right; padding:1px 8px; border:1px solid #3e728b; background:transparent; color:#9dd7e7; cursor:pointer; }
 .route-map-error { top:60px; color:#ffb6b6; border-color:#965568; }

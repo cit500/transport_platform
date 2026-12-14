@@ -86,4 +86,26 @@ class HeavySimulationServiceTest {
         input.put("vehicle",vehicle);asset.put("detail",Map.of("design_load_ton",120,"deck_width_m",19.5));
         assertEquals(List.of(),service.validateSaved(input).get("validAssessmentIds"));
     }
+
+    @Test void batchAssessEvaluatesMultipleAssetsSkipsClosedAndPersistsEach() {
+        var service = service();
+        Map<String, Object> closedAsset = new LinkedHashMap<>(Map.of("id", 8L, "assetName", "停用桥", "assetType", "BRIDGE",
+                "serviceStatus", "CLOSED", "detail", Map.of("design_load_ton", 100)));
+        when(admin.asset(8)).thenReturn(closedAsset);
+        when(store.start(eq("OTHER"), anyString(), anyMap())).thenReturn(101L);
+
+        var batch = service.batchAssess(Map.of(
+                "scenarioId", "scenario-test-1",
+                "vehicle", vehicle,
+                "assetIds", List.of(7, 8)
+        ));
+        assertEquals(1, batch.get("count"));
+        List<?> items = (List<?>) batch.get("items");
+        assertEquals(1, items.size());
+        Map<?, ?> first = (Map<?, ?>) items.get(0);
+        assertEquals("BLOCKED", first.get("effectiveStatus"));
+        assertEquals("RULE_CHECK", first.get("source"));
+        assertEquals(101L, first.get("savedAssessmentId"));
+        verify(store).addResult(eq(101L), eq("ASSET"), eq("HEAVY_RULE"), eq("7"), eq("BLOCKED"), isNull(), anyMap());
+    }
 }

@@ -45,4 +45,44 @@ class RoadPlanServiceTest {
         assertThrows(IllegalArgumentException.class,()->service.plan(Map.of("originLongitude","NaN")));
         verifyNoInteractions(graphs);
     }
+
+    @Test void detoursAroundDisabledAssetEdgesAndReportsUnreachableWhenAllBlocked() {
+        var graphs = mock(RoadGraphService.class);
+        var jdbc = mock(JdbcTemplate.class);
+        var graph = RoadGraphService.build(
+                List.of(new RoadGraphService.Node(1, 106, 29),
+                        new RoadGraphService.Node(2, 107, 29),
+                        new RoadGraphService.Node(3, 108, 29)),
+                List.of(new RoadGraphService.Edge(10, 1, 2, 100),
+                        new RoadGraphService.Edge(11, 1, 3, 250),
+                        new RoadGraphService.Edge(12, 2, 3, 250)),
+                System.nanoTime());
+        when(graphs.graph()).thenReturn(graph);
+        when(jdbc.queryForList(contains("SELECT DISTINCT road_edge_id"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("road_edge_id", 11L)));
+        when(jdbc.queryForList(contains("geometryJson"), any(Object[].class))).thenReturn(List.of(
+                Map.of("id", 10L, "geometryJson", "{\"type\":\"LineString\",\"coordinates\":[[106,29],[107,29]]}"),
+                Map.of("id", 12L, "geometryJson", "{\"type\":\"LineString\",\"coordinates\":[[107,29],[108,29]]}")));
+        when(jdbc.queryForList(contains("asset_road_relation r JOIN"), any(Object[].class))).thenReturn(List.of());
+
+        var service = new RoadPlanService(graphs, jdbc, new ObjectMapper());
+        var detour = service.plan(Map.of(
+                "originLongitude", 106, "originLatitude", 29,
+                "destinationLongitude", 108, "destinationLatitude", 29,
+                "disabledAssetIds", List.of(99L)
+        ));
+        assertEquals(true, detour.get("reachable"));
+        assertEquals(List.of(10L, 12L), detour.get("edgeIds"));
+        assertEquals(1, detour.get("disabledEdgeCount"));
+
+        when(jdbc.queryForList(contains("SELECT DISTINCT road_edge_id"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("road_edge_id", 11L), Map.of("road_edge_id", 12L)));
+        var unreachable = service.plan(Map.of(
+                "originLongitude", 106, "originLatitude", 29,
+                "destinationLongitude", 108, "destinationLatitude", 29,
+                "disabledAssetIds", List.of(99L, 100L)
+        ));
+        assertEquals(false, unreachable.get("reachable"));
+        assertEquals("UNREACHABLE", unreachable.get("status"));
+    }
 }

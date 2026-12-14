@@ -20,6 +20,7 @@ public class HeavyController {
     }
     @GetMapping("/assets/{id}/context") public Map<String,Object> context(@PathVariable long id) { return simulation.context(id); }
     @PostMapping("/assets/{id}/assess") public Map<String,Object> assess(@PathVariable long id, @RequestBody Map<String,Object> input) { return simulation.assess(id,input); }
+    @PostMapping("/assets/batch-assess") public Map<String,Object> batchAssess(@RequestBody Map<String,Object> input) { return simulation.batchAssess(input); }
     @PostMapping("/assessment-saves") public Map<String,Object> saveAssessment(@RequestBody Map<String,Object> input) { return simulation.save(input); }
     @PostMapping("/assessment-validations") public Map<String,Object> validateAssessments(@RequestBody Map<String,Object> input) { return simulation.validateSaved(input); }
     @PostMapping("/plan") public Map<String,Object> plan(@RequestBody Map<String,Object> input) { return planner.plan(input); }

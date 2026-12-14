@@ -30,6 +30,8 @@ const { profiles, selectedId:vehicleProfileId, selectedProfile:vehicle, error:ve
 const vehicleDialogOpen = ref(false);
 const assessmentDialogOpen = ref(false), assessmentAsset = ref(null), assessments = ref({});
 const cardAssetId = ref(null), detailAssetId = ref(null);
+const batchLoading = ref(false);
+const continuityResult = ref(null), continuityLoading = ref(false), continuityAvoidedAssets = ref([]), continuityNotice = ref('');
 const assessmentTab = ref('overview');
 const newScenarioId = () => 'route-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,12);
 const scenarioId = ref(newScenarioId());
@@ -61,6 +63,7 @@ function invalidateAssessment(id) {
 watch(() => JSON.stringify(vehicleSnapshot(vehicle.value)), () => {
     if(Object.keys(assessments.value).length)addLog('车辆参数已变化，沿线原结论已失效；已保存历史仍保留在数据库');
     assessments.value={}; statusFilter.value='ALL'; scenarioId.value=newScenarioId(); assessmentDialogOpen.value=false;
+    clearContinuityPlan();
 });
 function editVehicle() { vehicleError.value=''; vehicleDialogOpen.value=true; }
 function saveVehicle(profile) {
@@ -71,10 +74,31 @@ const statusOptions = computed(() => PASSABILITY.map(status => ({...status,
 })));
 const filteredAssets = computed(() => (result.value?.assets||[]).filter(a=>statusFilter.value==='ALL'||effectiveStatus(a)===statusFilter.value));
 const base = ref('satellite'), selectedAsset = ref(null);
-const routeAssets = computed(() => (result.value?.assets || []).map(a => ({
-    ...a, latitude: a.focusLatitude, longitude: a.focusLongitude, status: effectiveStatus(a),
-    statusLabel:statusLabel(effectiveStatus(a)), assessmentSourceLabel:sourceLabel(a)
-})));
+const blockedRouteAssets = computed(() => (result.value?.assets || []).filter(a => effectiveStatus(a) === 'BLOCKED'));
+const continuityDeltaKm = computed(() => {
+    if (!continuityResult.value?.reachable || !result.value?.reachable) return null;
+    return Number(continuityResult.value.distanceKm) - Number(result.value.distanceKm);
+});
+const routeAssets = computed(() => {
+    const merged = new Map();
+    for (const a of (result.value?.assets || [])) {
+        merged.set(String(a.id), {
+            ...a, latitude: a.focusLatitude, longitude: a.focusLongitude, status: effectiveStatus(a),
+            statusLabel:statusLabel(effectiveStatus(a)), assessmentSourceLabel:sourceLabel(a)
+        });
+    }
+    if (continuityResult.value?.reachable) {
+        for (const a of (continuityResult.value.assets || [])) {
+            if (!merged.has(String(a.id))) {
+                merged.set(String(a.id), {
+                    ...a, latitude: a.focusLatitude, longitude: a.focusLongitude, status: effectiveStatus(a),
+                    statusLabel:statusLabel(effectiveStatus(a)), assessmentSourceLabel:sourceLabel(a)
+                });
+            }
+        }
+    }
+    return [...merged.values()];
+});
 const cardAsset = computed(() => routeAssets.value.find(a => String(a.id) === String(cardAssetId.value)) || null);
 const detailHeavyAssessment = computed(() => detailAssetId.value == null ? null : (assessments.value[String(detailAssetId.value)] || null));
 const format = (value, digits = 0) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits });
@@ -93,8 +117,35 @@ const endpoints = computed(() => ['origin', 'destination'].filter(validPoint).ma
 })));
 const canPlan = computed(() => validPoint('origin') && validPoint('destination'));
 function addLog(text) { logs.value.unshift({ id: Date.now() + Math.random(), time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), text }); logs.value = logs.value.slice(0, 30); }
+function redrawRoutes() {
+    if (!result.value?.reachable) { mapRef.value?.drawRoutes([]); return; }
+    if (continuityResult.value?.reachable) {
+        mapRef.value?.drawRoutes([
+            ...(result.value.segments || []).map(segment => ({
+                points: segment.points,
+                style: { color: '#ff7b54', weight: 4, dashArray: '7 6', opacity: .88 }
+            })),
+            ...(continuityResult.value.segments || []).flatMap(segment => [
+                { points: segment.points, style: { color: '#021323', weight: 9, opacity: .9 } },
+                { points: segment.points, style: { color: '#35da87', weight: 5, opacity: 1 } }
+            ])
+        ]);
+        return;
+    }
+    mapRef.value?.drawRoutes((result.value.segments || []).flatMap(segment => [
+        { points: segment.points, style: { color: '#021323', weight: 9, opacity: .9 } },
+        { points: segment.points, style: { color: '#45e4ff', weight: 5, opacity: 1 } }
+    ]));
+}
+function clearContinuityPlan() {
+    continuityResult.value = null;
+    continuityAvoidedAssets.value = [];
+    continuityNotice.value = '';
+    redrawRoutes();
+}
 function clearResult() {
     result.value=null; error.value=''; selectedAsset.value=null; cardAssetId.value=null; detailAssetId.value=null; statusFilter.value='ALL';
+    continuityResult.value=null; continuityAvoidedAssets.value=[]; continuityNotice.value='';
     assessmentDialogOpen.value=false; mapRef.value?.drawRoutes([]);
 }
 watch(() => Object.values(form), clearResult, { flush: 'sync' });
@@ -135,14 +186,95 @@ async function run() {
             } catch(e) { assessments.value={}; addLog('旧评估结果未能核对，沿线设施需重新评估：'+e.message); }
         }
         result.value=planned;
-        mapRef.value?.drawRoutes((result.value.segments || []).flatMap(segment => [
-            { points: segment.points, style: { color: '#021323', weight: 9, opacity: .9 } },
-            { points: segment.points, style: { color: '#45e4ff', weight: 5, opacity: 1 } }
-        ]));
+        redrawRoutes();
         if (result.value.status === 'SAME_NODE') mapRef.value?.focus(result.value.origin.node.latitude, result.value.origin.node.longitude, 13);
         addLog(result.value.message + '；服务端 ' + format(result.value.timings.totalMs, 1) + ' ms');
     } catch (e) { error.value = e.message; addLog('规划失败：' + e.message); }
     finally { loading.value = false; }
+}
+async function runBatchAssess() {
+    const allAssets = result.value?.assets || [];
+    if (!allAssets.length || loading.value || batchLoading.value) return;
+    const unevaluated = allAssets.filter(a => !assessmentOf(a));
+    const targets = unevaluated.length
+        ? unevaluated
+        : allAssets.filter(a => {
+            const saved = assessmentOf(a);
+            return saved && saved.source !== 'MANUAL_OVERRIDE' && saved.source !== 'MANUAL_SIMULATION';
+        });
+    if (!targets.length) {
+        addLog('沿线设施已全部完成人工调整，跳过批量覆盖。');
+        return;
+    }
+    batchLoading.value = true;
+    try {
+        const res = await api('/heavy/assets/batch-assess', {
+            method: 'POST',
+            body: JSON.stringify({
+                scenarioId: scenarioId.value,
+                vehicle: vehicleSnapshot(vehicle.value),
+                assetIds: targets.map(a => Number(a.id))
+            })
+        });
+        const next = { ...assessments.value };
+        const counts = { PASS: 0, CONDITIONAL: 0, BLOCKED: 0, PENDING_DATA: 0 };
+        for (const item of (res.items || [])) {
+            next[String(item.assetId)] = item;
+            counts[item.effectiveStatus] = (counts[item.effectiveStatus] || 0) + 1;
+        }
+        assessments.value = next;
+        continuityResult.value = null;
+        continuityAvoidedAssets.value = [];
+        continuityNotice.value = '';
+        redrawRoutes();
+        addLog(`一键批量评估完成（${res.count || 0} 处）：可通行 ${counts.PASS}、条件通行 ${counts.CONDITIONAL}、禁止通行 ${counts.BLOCKED}、待核查 ${counts.PENDING_DATA}。`);
+    } catch (e) {
+        addLog('批量评估失败：' + e.message);
+        error.value = e.message;
+    } finally {
+        batchLoading.value = false;
+    }
+}
+async function runContinuityPlan() {
+    if (!result.value?.reachable || loading.value || batchLoading.value || continuityLoading.value) return;
+    const blocked = blockedRouteAssets.value;
+    if (!blocked.length) {
+        const hasUnevaluated = (result.value.assets || []).some(a => !assessmentOf(a));
+        continuityResult.value = null;
+        continuityAvoidedAssets.value = [];
+        continuityNotice.value = hasUnevaluated
+            ? '沿线尚有未评估桥隧，请先执行「一键批量评估」完成判定。'
+            : '当前最短路径沿线无禁止通行设施，原路径即可通行，无需绕行。';
+        redrawRoutes();
+        addLog(continuityNotice.value);
+        return;
+    }
+    continuityLoading.value = true;
+    continuityNotice.value = '';
+    const avoided = blocked.map(a => ({ id: a.id, assetName: a.assetName, assetCode: a.assetCode }));
+    try {
+        const coords = Object.fromEntries(Object.entries(form).map(([key, value]) => [key, Number(value)]));
+        const planned = await api('/heavy/plan', {
+            method: 'POST',
+            body: JSON.stringify({ ...coords, disabledAssetIds: avoided.map(a => Number(a.id)) })
+        });
+        continuityAvoidedAssets.value = avoided;
+        continuityResult.value = planned;
+        redrawRoutes();
+        if (planned.reachable) {
+            const delta = Number(planned.distanceKm) - Number(result.value.distanceKm);
+            continuityNotice.value = `已避开 ${avoided.length} 处禁行设施，绕行里程 ${format(planned.distanceKm, 3)} km（+${format(delta, 3)} km）。`;
+            addLog(continuityNotice.value);
+        } else {
+            continuityNotice.value = planned.message || '避开禁行设施后起点与终点不连通。';
+            addLog(continuityNotice.value);
+        }
+    } catch (e) {
+        continuityNotice.value = '保通路径规划失败：' + e.message;
+        addLog(continuityNotice.value);
+    } finally {
+        continuityLoading.value = false;
+    }
 }
 function focusAsset(asset) { const id = asset.id ?? asset.assetId; selectedAsset.value=id; cardAssetId.value=id; assessmentTab.value='detail'; mapRef.value?.focusGently(asset.focusLatitude, asset.focusLongitude); }
 function setOverlay(name, checked) { layers[name]=checked; if(name!=='labels') mapRef.value?.toggleLayer(name,checked); }
@@ -194,7 +326,15 @@ onMounted(loadMap);
         <div v-if="pickMode" class="route-pick-banner" role="status">点击地图选择{{ pickMode==='origin'?'起点':'终点' }}<button @click="pickMode=''">取消</button></div>
         <div v-if="mapError" class="route-map-error">{{ mapError }} <button @click="loadMap">重试</button></div>
         <div class="heavy-map-caption"><span class="pulse-dot"></span>{{ result ? result.message : '请选择起终点 · 路线将叠加显示在背景路网上' }}</div>
-        <div class="route-map-legend"><span><i class="route-line-key"></i>最短路径</span><span><i class="route-snap-key"></i>节点匹配连接</span><span>设施状态由规则实时判定</span></div>
+        <div class="route-map-legend">
+          <template v-if="continuityResult?.reachable">
+            <span><i class="route-orig-dashed-key"></i>原最短路径</span>
+            <span><i class="route-detour-key"></i>保通绕行路径</span>
+          </template>
+          <span v-else><i class="route-line-key"></i>最短路径</span>
+          <span><i class="route-snap-key"></i>节点匹配连接</span>
+          <span>设施状态由规则实时判定</span>
+        </div>
         <MapAssetCard :asset="cardAsset" :status="cardAsset ? effectiveStatus(cardAsset) : 'PENDING_DATA'" :subtitle="cardAsset ? sourceLabel(cardAsset) : ''" evaluate-label="通行评估" @detail="detailAssetId = cardAsset.id" @evaluate="openAssessment(cardAsset)" @close="cardAssetId = null" />
       </section>
       <div class="disaster-y-resizer route-y-resizer" role="separator" aria-label="调整地图与底部面板高度" aria-orientation="horizontal" tabindex="0"
@@ -213,6 +353,16 @@ onMounted(loadMap);
           <article><span>算法求解耗时</span><strong>{{ format(result?.timings.solveMs,2) }}<small> ms</small></strong></article>
         </div>
         <div v-if="result" class="route-snap-summary"><span>起点 → 节点 #{{ result.origin.node.id }} · 匹配距离 {{ format(result.origin.snapDistanceM,1) }} m</span><span>终点 → 节点 #{{ result.destination.node.id }} · 匹配距离 {{ format(result.destination.snapDistanceM,1) }} m</span></div>
+        <div v-if="continuityResult" class="route-continuity-summary" :class="{ 'is-unreachable': !continuityResult.reachable }">
+          <template v-if="continuityResult.reachable">
+            <strong>保通绕行路径已生成 · {{ format(continuityResult.distanceKm, 3) }} km（里程增量 +{{ format(continuityDeltaKm, 3) }} km）</strong>
+            <p>已绕开 {{ continuityAvoidedAssets.length }} 处禁行设施：{{ continuityAvoidedAssets.map(a => a.assetName).join('、') }}</p>
+          </template>
+          <template v-else>
+            <strong>保通绕行不可达</strong>
+            <p>{{ continuityResult.message }}（禁行设施：{{ continuityAvoidedAssets.map(a => a.assetName).join('、') }}）</p>
+          </template>
+        </div>
         </div>
         <div v-else-if="bottomTab==='network'" id="route-panel-network" class="route-bottom-content" role="tabpanel" aria-labelledby="route-tab-network">
           <div class="route-network-status"><i :class="{'is-ready':result?.reachable}"></i>{{ loading ? '正在规划' : error ? '规划失败' : result ? result.message : '等待规划' }}</div>
@@ -231,7 +381,13 @@ onMounted(loadMap);
       <section class="tech-panel route-assessment-panel"><h2 class="tech-panel-title">沿线桥隧判定</h2>
         <div class="route-assessment-tabs"><button :class="{'is-active':assessmentTab==='overview'}" @click="assessmentTab='overview'">总览</button><button :class="{'is-active':assessmentTab==='detail'}" @click="assessmentTab='detail'">单设施</button><span>限载限界</span></div>
         <template v-if="assessmentTab==='overview'">
-        <div class="route-assessment-header"><span>沿线共 {{ result?.assets?.length||0 }} 处</span><button :class="{'is-active':statusFilter==='ALL'}" @click="statusFilter='ALL'">显示全部</button></div>
+        <div class="route-assessment-header">
+          <span>沿线共 {{ result?.assets?.length||0 }} 处</span>
+          <div class="route-assessment-actions">
+            <button type="button" class="route-batch-btn" :disabled="!result?.assets?.length || loading || batchLoading" @click="runBatchAssess">{{ batchLoading ? '批量评估中…' : '一键批量评估' }}</button>
+            <button type="button" :class="{'is-active':statusFilter==='ALL'}" @click="statusFilter='ALL'">显示全部</button>
+          </div>
+        </div>
         <div class="route-status-filters"><button v-for="status in statusOptions" :key="status.key" :class="['status-'+status.key,{'is-active':statusFilter===status.key}]" :aria-pressed="statusFilter===status.key" @click="statusFilter=status.key"><span><i></i>{{ status.label }}</span><strong>{{ status.count }}</strong></button></div>
         <div class="route-assessment-note"><strong>{{ !result ? '等待路径规划' : '沿线已保存 '+result.assets.filter(a=>assessmentOf(a)).length+' 处通行评估' }}</strong><p>点击状态筛选左侧清单；单设施判定依据桥梁限载/桥面宽与隧道净空。</p></div>
         </template>
@@ -243,7 +399,7 @@ onMounted(loadMap);
           </template><p v-else class="empty-tip">选择设施查看或发起单独评估</p>
         </div>
       </section>
-      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot"></span>{{ !result?.reachable ? '等待基础路径规划' : '限载限界规则已接入' }}</div><p>单设施已接入限载限界判定，按通行结论联动重算保通路径将在后续迭代接入。</p><button disabled title="保通路径重算待后续接入">执行保通路径规划</button></section>
+      <section class="tech-panel route-continuity-panel"><h2 class="tech-panel-title">执行保通路径规划</h2><div class="route-continuity-state"><span class="route-pending-dot" :class="{ 'is-ready': result?.reachable && !blockedRouteAssets.length, 'is-blocked': blockedRouteAssets.length > 0 }"></span>{{ !result?.reachable ? '等待基础路径规划' : blockedRouteAssets.length ? `沿线检出 ${blockedRouteAssets.length} 处禁行设施` : '限载限界规则已接入' }}</div><p>{{ continuityNotice || '将沿线判定为「禁止通行」的桥隧设为禁行，基于真实路网重算保通绕行路线。' }}</p><div class="route-continuity-actions"><button type="button" class="is-primary" :disabled="!result?.reachable || loading || batchLoading || continuityLoading" @click="runContinuityPlan">{{ continuityLoading ? '重算保通中…' : '执行保通路径规划' }}</button><button v-if="continuityResult" type="button" class="route-clear-detour" @click="clearContinuityPlan">清除对比</button></div></section>
     </aside>
   </main>
   <VehicleProfileDialog :open="vehicleDialogOpen" :profile="vehicle" :error="vehicleError" @close="vehicleDialogOpen=false" @save="saveVehicle" />

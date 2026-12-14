@@ -23,19 +23,27 @@ public class RoadPlanService {
         double olon = coordinate(input, "originLongitude", 180), olat = coordinate(input, "originLatitude", 90);
         double dlon = coordinate(input, "destinationLongitude", 180), dlat = coordinate(input, "destinationLatitude", 90);
         RoadGraphService.Graph graph = graphs.graph();
+        List<Long> disabledAssetIds = parseIdList(input.get("disabledAssetIds"), 500);
+        Set<Long> disabledEdgeIds = resolveDisabledEdges(disabledAssetIds);
         long snapStart = System.nanoTime();
         var origin = RoadGraphService.nearest(graph, olon, olat);
         var destination = RoadGraphService.nearest(graph, dlon, dlat);
         double snapMs = elapsed(snapStart);
         long solveStart = System.nanoTime();
-        // 扩展点：未来将人工禁行设施转换成边集合；首期始终为空，不接收禁行参数。
-        var path = PathFinder.solve(graph.adjacency(), origin.id(), destination.id(), Set.of());
+        var path = PathFinder.solve(graph.adjacency(), origin.id(), destination.id(), disabledEdgeIds);
         double solveMs = elapsed(solveStart);
+        boolean detour = !disabledAssetIds.isEmpty();
+        String message = !path.reachable()
+                ? (detour ? "避开禁行设施后起点与终点在当前路网中不连通" : "起点与终点在当前路网中不连通")
+                : origin.id() == destination.id()
+                ? "起终点匹配到同一路网节点，路网距离为 0"
+                : (detour ? "已完成保通绕行路径规划（已避开 " + disabledAssetIds.size() + " 处禁行设施）" : "已完成双向简化路网最短路径规划");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("reachable", path.reachable());
         result.put("status", !path.reachable() ? "UNREACHABLE" : origin.id() == destination.id() ? "SAME_NODE" : "SUCCESS");
-        result.put("message", !path.reachable() ? "起点与终点在当前路网中不连通" : origin.id() == destination.id()
-                ? "起终点匹配到同一路网节点，路网距离为 0" : "已完成双向简化路网最短路径规划");
+        result.put("message", message);
+        result.put("disabledAssetIds", disabledAssetIds);
+        result.put("disabledEdgeCount", disabledEdgeIds.size());
         result.put("origin", endpoint(origin, olon, olat));
         result.put("destination", endpoint(destination, dlon, dlat));
         result.put("distanceM", path.reachable() ? path.lengthM() : null);
@@ -96,6 +104,36 @@ public class RoadPlanService {
         result.put("tunnelCount", assets.values().stream().filter(a -> "TUNNEL".equals(a.get("assetType"))).count());
         result.put("timings", Map.of("snapMs", snapMs, "solveMs", solveMs, "totalMs", elapsed(started)));
         return result;
+    }
+
+    private Set<Long> resolveDisabledEdges(List<Long> disabledAssetIds) {
+        if (disabledAssetIds.isEmpty()) return Set.of();
+        String marks = String.join(",", Collections.nCopies(disabledAssetIds.size(), "?"));
+        Set<Long> edgeIds = new HashSet<>();
+        for (var row : jdbc.queryForList(
+                "SELECT DISTINCT road_edge_id FROM asset_road_relation WHERE asset_id IN (" + marks + ")",
+                disabledAssetIds.toArray())) {
+            Object edgeId = row.get("road_edge_id");
+            if (edgeId instanceof Number n) edgeIds.add(n.longValue());
+        }
+        return edgeIds;
+    }
+
+    private static List<Long> parseIdList(Object raw, int maxSize) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> list)) throw new IllegalArgumentException("disabledAssetIds 必须为设施编号数组");
+        if (list.size() > maxSize) throw new IllegalArgumentException("禁行设施数量不能超过 " + maxSize);
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (Object item : list) {
+            try {
+                long id = Long.parseLong(String.valueOf(item));
+                if (id <= 0) throw new NumberFormatException();
+                ids.add(id);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("disabledAssetIds 包含无效设施编号");
+            }
+        }
+        return new ArrayList<>(ids);
     }
 
     private List<List<Double>> geometry(String json) {

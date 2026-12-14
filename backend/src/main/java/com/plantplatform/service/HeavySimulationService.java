@@ -136,6 +136,61 @@ public class HeavySimulationService {
         return result;
     }
 
+    /** 批量执行单设施确定性规则判定并持久化，跳过已停用设施。 */
+    @Transactional("platformTransactionManager")
+    public Map<String, Object> batchAssess(Map<String, Object> input) {
+        String scenarioId = scenario(input.get("scenarioId"));
+        Map<String, Object> vehicle = normalizeVehicle(input.get("vehicle"));
+        if (!(input.get("assetIds") instanceof List<?> rawIds) || rawIds.isEmpty() || rawIds.size() > 200) {
+            throw new IllegalArgumentException("assetIds 必须为 1 至 200 项设施编号数组");
+        }
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (Object raw : rawIds) ids.add(positiveId(raw));
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        String now = Instant.now().toString();
+        long nowMs = System.currentTimeMillis();
+        for (Long assetId : ids) {
+            var asset = admin.asset(assetId);
+            if ("CLOSED".equalsIgnoreCase(String.valueOf(asset.get("serviceStatus")))) continue;
+            HeavyRuleEvaluator.RuleOutcome outcome = evaluator.evaluate(asset, vehicle);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("draftId", UUID.randomUUID().toString());
+            result.put("scenarioId", scenarioId);
+            result.put("assetId", assetId);
+            result.put("asset", asset);
+            result.put("assetVersion", fingerprint(asset));
+            result.put("vehicle", vehicle);
+            result.put("algorithmStatus", outcome.status());
+            result.put("method", METHOD);
+            result.put("simulated", false);
+            result.put("evaluatedAt", now);
+            result.put("issuedAt", nowMs);
+            result.put("explanation", outcome.reason());
+            result.put("recommendedAction", outcome.action());
+            result.put("metrics", outcome.metrics());
+            result.put("effectiveStatus", outcome.status());
+            result.put("source", "RULE_CHECK");
+            result.put("overrideReason", "");
+            result.put("savedAt", now);
+            result.put("parentAssessmentId", null);
+
+            Map<String, Object> taskInput = new LinkedHashMap<>();
+            taskInput.put("purpose", METHOD);
+            taskInput.put("scenarioId", scenarioId);
+            taskInput.put("assetId", assetId);
+            taskInput.put("vehicle", vehicle);
+            taskInput.put("batch", true);
+            String taskName = "[重车批量评估] " + asset.get("assetName");
+            long id = store.start("OTHER", taskName.substring(0, Math.min(150, taskName.length())), taskInput);
+            result.put("savedAssessmentId", id);
+            store.addResult(id, "ASSET", "HEAVY_RULE", String.valueOf(assetId), outcome.status(), null, result);
+            store.complete(id, result);
+            items.add(result);
+        }
+        return Map.of("items", items, "count", items.size());
+    }
+
     private Map<String, Object> readDraft(String token) {
         try {
             if (token.length() > 150000) throw new IllegalArgumentException();
