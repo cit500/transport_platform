@@ -49,7 +49,7 @@ public class DisasterService {
         Map<String,Object> out = new LinkedHashMap<>();
         out.put("regions", jdbc.queryForList("SELECT region_code regionCode,region_name regionName FROM region ORDER BY region_code"));
         out.put("assets", jdbc.queryForList("""
-                SELECT id assetId, asset_name assetName, asset_type assetType,
+                SELECT id assetId, asset_code assetCode, asset_name assetName, asset_type assetType,
                        longitude, latitude, region_code regionCode
                 FROM transport_asset
                 WHERE service_status <> 'CLOSED'
@@ -115,7 +115,7 @@ public class DisasterService {
         final String imMode = groundMotion != null ? "GROUND_MOTION" : "UNIFORM_PGA";
 
         Map<String,Object> result = assessAssets(hazard, assetIds(input), allowResearch,
-                (row, assetType) -> pga);
+                sourceLat, sourceLon, (row, assetType) -> pga);
         result.put("imMode", imMode);
         result.put("sourceLongitude", sourceLon);
         result.put("sourceLatitude", sourceLat);
@@ -149,6 +149,7 @@ public class DisasterService {
                 : number(input.get("influenceRadiusKm"), 15.0);
 
         Map<String,Object> result = assessAssets(hazard, assetIds(input), allowResearch,
+                sourceLat, sourceLon,
                 (row, assetType) -> debris.decay("TUNNEL".equals(assetType) ? tunnelIndex : bridgeIndex,
                         distance(sourceLat, sourceLon, number(row.get("latitude"), sourceLat), number(row.get("longitude"), sourceLon)),
                         radiusKm));
@@ -169,9 +170,10 @@ public class DisasterService {
 
     /** 逐设施评估公共流程：查指定设施 → 解析模型（绑定优先） → 曲线求值 → 组装 DRAFT 结果。 */
     private Map<String,Object> assessAssets(String hazard, List<Long> assetIds, boolean allowResearch,
+                                            double sourceLat, double sourceLon,
                                             BiFunction<Map<String,Object>, String, Double> imOf) {
         List<Map<String,Object>> assetRows = assetIds.isEmpty() ? List.of() : jdbc.queryForList("""
-                SELECT id assetId, asset_name assetName, asset_type assetType,
+                SELECT id assetId, asset_code assetCode, asset_name assetName, asset_type assetType,
                        longitude, latitude, region_code regionCode
                 FROM transport_asset
                 WHERE service_status <> 'CLOSED' AND id IN (%s)
@@ -196,6 +198,13 @@ public class DisasterService {
             }
 
             Map<String,Object> item = new LinkedHashMap<>(row);
+            if (row.get("latitude") != null && row.get("longitude") != null) {
+                item.put("distanceKm", r2(distance(sourceLat, sourceLon,
+                        ((Number) row.get("latitude")).doubleValue(),
+                        ((Number) row.get("longitude")).doubleValue())));
+            } else {
+                item.put("distanceKm", null);
+            }
             item.put("imValue", round6(im));
             item.put("imType", model == null ? null : model.imType());
             try {

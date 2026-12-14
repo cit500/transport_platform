@@ -10,9 +10,11 @@ import HazardSourcePanel from '../components/disaster/HazardSourcePanel.vue';
 import AssetEvaluatePanel from '../components/disaster/AssetEvaluatePanel.vue';
 import RiskDetailPanel from '../components/disaster/RiskDetailPanel.vue';
 import AssetDetailModal from '../components/AssetDetailModal.vue';
+import DisasterEvaluateModal from '../components/disaster/DisasterEvaluateModal.vue';
 import MapAssetCard from '../components/MapAssetCard.vue';
 import FragilityCurveChart from '../components/disaster/FragilityCurveChart.vue';
 import { api } from '../services/api.js';
+import { passabilityLabel } from '../constants/assetDictionary.js';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
 
 const platform = usePlatformStore();
@@ -29,13 +31,15 @@ const parsedRecord = ref(null);
 const debrisContext = reactive({});
 const pickMode = ref('');
 
-const bridgeSelected = ref([]);
-const tunnelSelected = ref([]);
 const allowResearch = reactive({ BRIDGE: false, TUNNEL: true });
-const bridgeResult = ref(null);
-const tunnelResult = ref(null);
+const bridgeResultsMap = ref({});
+const tunnelResultsMap = ref({});
+const bridgeMeta = ref(null);
+const tunnelMeta = ref(null);
 const bridgeLoading = ref(false);
 const tunnelLoading = ref(false);
+const evalModalAssetId = ref(null);
+const evalModalError = ref('');
 
 const selectedAssetId = ref(null);
 const modalAssetId = ref(null);
@@ -73,11 +77,70 @@ function focusHazard() {
 const centerCol = ref();
 const { bottomHeight, maxHeight, startResize, resizeBottom } = useMapPanelResize(centerCol, mapRef);
 const layerItems = computed(() => [{key:'regions',label:'行政边界'},{key:'labels',label:'区县名称标签'},
-    {key:'roads',label:'路网'}, {key:'assets',label:'桥隧标记',disabled:pickMode.value.startsWith('asset-'),hint:'点选模式下桥隧标记保持显示'}]);
+    {key:'roads',label:'路网'}, {key:'assets',label:'桥隧标记'}]);
 
 const hazardLabel = computed(() => (mode.value === 'EARTHQUAKE' ? '地震' : '泥石流'));
 const DS_TEXT = ['基本完好', '轻微损伤', '中等损伤', '严重损伤', '毁坏'];
 const DS_COLORS = ['#829BAA', '#668AA0', '#52768F', '#405D79', '#314760'];
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+    if ([lat1, lon1, lat2, lon2].some((v) => v == null || !Number.isFinite(Number(v)))) return null;
+    const toRad = (deg) => (Number(deg) * Math.PI) / 180;
+    const dLat = toRad(Number(lat2) - Number(lat1));
+    const dLon = toRad(Number(lon2) - Number(lon1));
+    const a = Math.sin(dLat / 2) ** 2
+        + Math.cos(toRad(Number(lat1))) * Math.cos(toRad(Number(lat2))) * Math.sin(dLon / 2) ** 2;
+    return Math.round(2 * 6371.0 * Math.asin(Math.min(1, Math.sqrt(a))) * 100) / 100;
+}
+
+const assetsWithDistance = computed(() =>
+    (bootstrap.assets || []).map((a) => ({
+        ...a,
+        distanceKm: haversineKm(form.latitude, form.longitude, a.latitude, a.longitude)
+    })).sort((a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) || Number(a.assetId) - Number(b.assetId))
+);
+const bridgeItems = computed(() => assetsWithDistance.value.filter((a) => a.assetType === 'BRIDGE'));
+const tunnelItems = computed(() => assetsWithDistance.value.filter((a) => a.assetType === 'TUNNEL'));
+
+function buildGroupResult(meta, resultsObj) {
+    const assets = Object.values(resultsObj || {});
+    if (!assets.length) return null;
+    let evaluated = 0, pending = 0, affectedBridge = 0, affectedTunnel = 0;
+    let damageSum = 0, imSum = 0, imMax = 0;
+    const dist = [0, 0, 0, 0, 0];
+    for (const a of assets) {
+        const im = Number(a.imValue || 0);
+        imSum += im;
+        imMax = Math.max(imMax, im);
+        if (a.damageState === 'PENDING_DATA') { pending++; continue; }
+        evaluated++;
+        const ds = Number(String(a.damageState || 'DS0').replace('DS', '')) || 0;
+        if (ds >= 0 && ds <= 4) dist[ds]++;
+        damageSum += Number(a.damageProbability || 0) / 100;
+        if (ds >= 1) { if (a.assetType === 'TUNNEL') affectedTunnel++; else affectedBridge++; }
+    }
+    const avg = evaluated ? damageSum / evaluated : 0;
+    const ratio = assets.length ? (affectedBridge + affectedTunnel) / assets.length : 0;
+    const riskScore = Math.round((0.5 * avg + 0.5 * ratio) * 10000) / 100;
+    const damageDistribution = [0, 1, 2, 3, 4].map((i) => ({ name: `DS${i}`, value: dist[i] }));
+    damageDistribution.push({ name: 'PENDING_DATA', value: pending });
+    return {
+        ...(meta || {}),
+        assets,
+        evaluatedCount: evaluated,
+        pendingCount: pending,
+        affectedBridgeCount: affectedBridge,
+        affectedTunnelCount: affectedTunnel,
+        maxIntensity: Math.round(imMax * 1e6) / 1e6,
+        avgIntensity: Math.round((imSum / assets.length) * 1e6) / 1e6,
+        riskScore,
+        riskLevel: riskScore >= 60 ? '高风险' : riskScore >= 30 ? '中风险' : '低风险',
+        damageDistribution
+    };
+}
+
+const bridgeResult = computed(() => buildGroupResult(bridgeMeta.value, bridgeResultsMap.value));
+const tunnelResult = computed(() => buildGroupResult(tunnelMeta.value, tunnelResultsMap.value));
 
 const mergedAssets = computed(() => [
     ...(bridgeResult.value?.assets || []),
@@ -92,30 +155,55 @@ const selectedAsset = computed(() =>
     mergedAssets.value.find((a) => Number(a.assetId) === Number(selectedAssetId.value)) || null);
 const currentIm = computed(() => selectedAsset.value?.imValue ?? null);
 
-// ------------------------------------------------------------------ 地图浮卡与详情弹窗
-const cardAsset = computed(() => {
-    if (cardAssetId.value == null) return null;
-    const base = (bootstrap.assets || []).find((a) => Number(a.assetId) === Number(cardAssetId.value));
-    const res = mergedAssets.value.find((a) => Number(a.assetId) === Number(cardAssetId.value));
-    if (!base && !res) return null;
-    return { ...(base || {}), ...(res || {}), id: Number(cardAssetId.value), assetId: Number(cardAssetId.value) };
-});
-const modalAssetResult = computed(() =>
-    mergedAssets.value.find((a) => Number(a.assetId) === Number(modalAssetId.value)) || null);
-const modalModelHint = computed(() => {
-    const assetType = modalAssetResult.value?.assetType
-        || (bootstrap.assets || []).find((a) => Number(a.assetId) === Number(modalAssetId.value))?.assetType;
+function modelHintFor(assetType) {
     const list = bootstrap.models?.[mode.value] || [];
     const hit = list.find((m) => m.asset_type === assetType) || list[0];
     if (!hit) return '';
     return `${hit.asset_name || hit.model_id}（${hit.model_id} · ${hit.model_version}，${
         hit.status === 'PLATFORM_DEFAULT' ? '平台预设待标定' : hit.status}）`;
+}
+
+// ------------------------------------------------------------------ 地图浮卡、详情与评估弹窗
+const cardAsset = computed(() => {
+    if (cardAssetId.value == null) return null;
+    const base = assetsWithDistance.value.find((a) => Number(a.assetId) === Number(cardAssetId.value));
+    const res = mergedAssets.value.find((a) => Number(a.assetId) === Number(cardAssetId.value));
+    if (!base && !res) return null;
+    return { ...(base || {}), ...(res || {}), id: Number(cardAssetId.value), assetId: Number(cardAssetId.value) };
 });
+const modalAssetBase = computed(() =>
+    assetsWithDistance.value.find((a) => Number(a.assetId) === Number(modalAssetId.value)) || null);
+const modalAssetResult = computed(() =>
+    mergedAssets.value.find((a) => Number(a.assetId) === Number(modalAssetId.value)) || null);
+const modalModelHint = computed(() =>
+    modelHintFor(modalAssetResult.value?.assetType || modalAssetBase.value?.assetType));
+
+const evalModalAsset = computed(() =>
+    assetsWithDistance.value.find((a) => Number(a.assetId) === Number(evalModalAssetId.value)) || null);
+const evalModalResult = computed(() =>
+    mergedAssets.value.find((a) => Number(a.assetId) === Number(evalModalAssetId.value)) || null);
+const evalModalModelHint = computed(() => modelHintFor(evalModalAsset.value?.assetType));
+const evalModalParams = computed(() => ({
+    longitude: form.longitude,
+    latitude: form.latitude,
+    pgaG: form.pgaG,
+    groundMotionName: parsedRecord.value?.filename || '',
+    debrisContext: { ...debrisContext },
+    allowResearch: evalModalAsset.value ? allowResearch[evalModalAsset.value.assetType] : false
+}));
 
 function inspectAsset(target) {
     const id = typeof target === 'object' ? (target?.assetId ?? target?.id) : target;
     if (id == null) return;
     modalAssetId.value = Number(id);
+}
+
+function openEvalModal(target) {
+    const id = typeof target === 'object' ? (target?.assetId ?? target?.id) : target;
+    if (id == null) return;
+    evalModalError.value = '';
+    evalModalAssetId.value = Number(id);
+    modalAssetId.value = null;
 }
 
 const mergedSummary = computed(() => {
@@ -143,26 +231,21 @@ const mergedSummary = computed(() => {
     };
 });
 
-const candidates = (type) => (bootstrap.assets || []).filter((a) => a.assetType === type);
-
-// 地图默认只展示已加入评估清单的设施；点选模式下临时展开该类型候选供点选
+// 地图始终全显全库在役桥隧；未评估呈 PENDING_DATA 灰，已评估按通行状态着色
 const mapAssets = computed(() => {
     const resultMap = new Map(mergedAssets.value.map((a) => [Number(a.assetId), a]));
-    const pickType = pickMode.value.startsWith('asset-') ? pickMode.value.slice('asset-'.length) : null;
-    const selected = new Set([...bridgeSelected.value, ...tunnelSelected.value].map(Number));
-    const source = pickType
-        ? (bootstrap.assets || []).filter((a) => a.assetType === pickType)
-        : (bootstrap.assets || []).filter((a) => selected.has(Number(a.assetId)));
-    return source.map((a) => {
+    return assetsWithDistance.value.map((a) => {
         const result = resultMap.get(Number(a.assetId));
         return {
             id: a.assetId,
             assetId: a.assetId,
+            assetCode: a.assetCode,
             assetName: a.assetName,
             assetType: a.assetType,
             longitude: a.longitude,
             latitude: a.latitude,
-            status: result?.passabilityStatus,
+            distanceKm: a.distanceKm,
+            status: result?.passabilityStatus || 'PENDING_DATA',
             damageState: result?.damageState
         };
     });
@@ -231,23 +314,12 @@ function focusAndShowCard(target) {
     const id = typeof target === 'object' ? Number(target?.assetId ?? target?.id) : Number(target);
     if (!Number.isFinite(id)) return;
     cardAssetId.value = id;
-    if (mergedAssets.value.some((a) => Number(a.assetId) === id)) {
-        selectedAssetId.value = id;
-    }
-    const base = (bootstrap.assets || []).find((a) => Number(a.assetId) === id)
+    selectedAssetId.value = id;
+    const base = assetsWithDistance.value.find((a) => Number(a.assetId) === id)
         || (typeof target === 'object' ? target : null);
     if (base?.latitude != null && base?.longitude != null) {
         mapRef.value?.focusGently(base.latitude, base.longitude);
     }
-}
-
-function evaluateFromCard(asset) {
-    const id = Number(asset?.assetId ?? asset?.id);
-    const type = asset?.assetType;
-    if (!Number.isFinite(id) || !['BRIDGE', 'TUNNEL'].includes(type)) return;
-    const target = type === 'BRIDGE' ? bridgeSelected : tunnelSelected;
-    if (!target.value.includes(id)) target.value = [...target.value, id];
-    runEvaluate(type);
 }
 
 function onMapClick(point) {
@@ -262,33 +334,17 @@ function onMapClick(point) {
 }
 
 function onAssetClick(asset) {
-    const type = pickMode.value === 'asset-BRIDGE' ? 'BRIDGE'
-        : pickMode.value === 'asset-TUNNEL' ? 'TUNNEL' : null;
-    if (type) {
-        const id = Number(asset.assetId ?? asset.id);
-        const target = type === 'BRIDGE' ? bridgeSelected : tunnelSelected;
-        if (!target.value.includes(id)) {
-            target.value = [...target.value, id];
-            addLog(`已加入${type === 'BRIDGE' ? '桥梁' : '隧道'}评估清单：${asset.assetName}`);
-        }
-        pickMode.value = '';
-        return;
-    }
     focusAndShowCard(asset);
 }
 
-function selectFromPanel(id) {
-    focusAndShowCard(id);
-}
+// ------------------------------------------------------------------ 评估（单设施 & 批量）
 
-// ------------------------------------------------------------------ 评估
-
-function buildPayload(type) {
+function buildPayload(type, assetIds) {
     const payload = {
         hazardType: mode.value,
         longitude: form.longitude,
         latitude: form.latitude,
-        assetIds: type === 'BRIDGE' ? [...bridgeSelected.value] : [...tunnelSelected.value],
+        assetIds,
         allowResearch: allowResearch[type]
     };
     if (mode.value === 'EARTHQUAKE') {
@@ -307,24 +363,72 @@ function buildPayload(type) {
     return payload;
 }
 
-async function runEvaluate(type) {
+function extractMeta(result) {
+    const meta = { ...result };
+    delete meta.assets;
+    delete meta.damageDistribution;
+    return meta;
+}
+
+async function evaluateSingle(asset) {
+    const id = Number(asset?.assetId ?? asset?.id);
+    const type = asset?.assetType;
+    if (!Number.isFinite(id) || !['BRIDGE', 'TUNNEL'].includes(type)) return;
     const loadingRef = type === 'BRIDGE' ? bridgeLoading : tunnelLoading;
+    const mapRefObj = type === 'BRIDGE' ? bridgeResultsMap : tunnelResultsMap;
+    const metaRefObj = type === 'BRIDGE' ? bridgeMeta : tunnelMeta;
     loadingRef.value = true;
-    addLog(`正在计算${type === 'BRIDGE' ? '桥梁' : '隧道'}${hazardLabel.value}损伤概率。`);
+    evalModalError.value = '';
     try {
         const result = await api('/disaster/evaluate', {
             method: 'POST',
-            body: JSON.stringify(buildPayload(type))
+            body: JSON.stringify(buildPayload(type, [id]))
         });
-        if (type === 'BRIDGE') bridgeResult.value = result; else tunnelResult.value = result;
+        const assessed = (result.assets || [])[0];
+        if (assessed) {
+            mapRefObj.value = { ...mapRefObj.value, [String(id)]: assessed };
+            metaRefObj.value = extractMeta(result);
+            selectedAssetId.value = id;
+            addLog(`${assessed.assetName} ${hazardLabel.value}评估完成：${assessed.damageState} · ${passabilityLabel(assessed.passabilityStatus)}。`);
+            ui.toast(`${assessed.assetName} 评估完成`, 'success');
+        }
+    } catch (e) {
+        evalModalError.value = e.message;
+        addLog(`单设施评估失败（${asset.assetName || id}）：${e.message}`);
+        ui.toast(e.message);
+    } finally {
+        loadingRef.value = false;
+    }
+}
+
+async function runBatchEvaluate(type) {
+    const items = type === 'BRIDGE' ? bridgeItems.value : tunnelItems.value;
+    const ids = items.map((a) => Number(a.assetId));
+    if (!ids.length) return;
+    const loadingRef = type === 'BRIDGE' ? bridgeLoading : tunnelLoading;
+    const mapRefObj = type === 'BRIDGE' ? bridgeResultsMap : tunnelResultsMap;
+    const metaRefObj = type === 'BRIDGE' ? bridgeMeta : tunnelMeta;
+    loadingRef.value = true;
+    addLog(`正在批量计算全部 ${ids.length} 处${type === 'BRIDGE' ? '桥梁' : '隧道'}的${hazardLabel.value}损伤概率。`);
+    try {
+        const result = await api('/disaster/evaluate', {
+            method: 'POST',
+            body: JSON.stringify(buildPayload(type, ids))
+        });
+        const nextMap = {};
+        for (const item of result.assets || []) {
+            nextMap[String(item.assetId)] = item;
+        }
+        mapRefObj.value = nextMap;
+        metaRefObj.value = extractMeta(result);
         if (!selectedAsset.value) {
             const first = (result.assets || []).find((a) => a.damageState !== 'PENDING_DATA') || (result.assets || [])[0];
-            if (first) selectedAssetId.value = first.assetId;
+            if (first) selectedAssetId.value = Number(first.assetId);
         }
-        addLog(`${type === 'BRIDGE' ? '桥梁' : '隧道'}评估完成：风险 ${result.riskLevel}（${result.riskScore} 分），待补数据 ${result.pendingCount} 处。`);
-        ui.toast(`${type === 'BRIDGE' ? '桥梁' : '隧道'}评估完成`, 'success');
+        addLog(`${type === 'BRIDGE' ? '桥梁' : '隧道'}批量评估完成（共 ${ids.length} 处）：风险 ${result.riskLevel}（${result.riskScore} 分），待补数据 ${result.pendingCount} 处。`);
+        ui.toast(`${type === 'BRIDGE' ? '桥梁' : '隧道'}批量评估完成`, 'success');
     } catch (e) {
-        addLog('评估失败：' + e.message);
+        addLog('批量评估失败：' + e.message);
         ui.toast(e.message);
     } finally {
         loadingRef.value = false;
@@ -414,26 +518,71 @@ async function confirmSave() {
     }
 }
 
-// ------------------------------------------------------------------ 模式切换与初始化
+// ------------------------------------------------------------------ 模式切换、参数变更清草稿与初始化
 
-function resetWorkspace() {
-    bridgeResult.value = null;
-    tunnelResult.value = null;
+let suppressParamClear = false;
+
+function clearAllDrafts(reason) {
+    bridgeResultsMap.value = {};
+    tunnelResultsMap.value = {};
+    bridgeMeta.value = null;
+    tunnelMeta.value = null;
     selectedAssetId.value = null;
-    modalAssetId.value = null;
-    cardAssetId.value = null;
     curves.value = [];
     curveModel.value = null;
+    evalModalError.value = '';
+    if (reason) addLog(reason);
+}
+
+function clearGroupDraft(type, reason) {
+    const mapRefObj = type === 'BRIDGE' ? bridgeResultsMap : tunnelResultsMap;
+    const metaRefObj = type === 'BRIDGE' ? bridgeMeta : tunnelMeta;
+    if (!Object.keys(mapRefObj.value).length) return;
+    const currentId = selectedAssetId.value;
+    if (currentId != null && mapRefObj.value[String(currentId)]) {
+        selectedAssetId.value = null;
+        curves.value = [];
+        curveModel.value = null;
+    }
+    mapRefObj.value = {};
+    metaRefObj.value = null;
+    evalModalError.value = '';
+    if (reason) addLog(reason);
+}
+
+function resetWorkspace() {
+    clearAllDrafts();
+    modalAssetId.value = null;
+    cardAssetId.value = null;
+    evalModalAssetId.value = null;
     pickMode.value = '';
     bottom.value = 'result';
 }
 
 watch(mode, (value) => {
+    suppressParamClear = true;
     resetWorkspace();
     form.longitude = value === 'EARTHQUAKE' ? 106.55 : 107.76;
     form.latitude = value === 'EARTHQUAKE' ? 29.56 : 29.33;
     parsedRecord.value = null;
     router.replace({ name: 'disaster', query: { type: value === 'EARTHQUAKE' ? 'earthquake' : 'debris' } });
+    suppressParamClear = false;
+}, { flush: 'sync' });
+
+watch(
+    [() => form.longitude, () => form.latitude, () => form.pgaG, () => parsedRecord.value, () => JSON.stringify(debrisContext)],
+    () => {
+        if (!suppressParamClear && mergedAssets.value.length) {
+            clearAllDrafts('灾害源或计算参数已变化，已清空旧评估草稿。');
+        }
+    }
+);
+
+watch(() => allowResearch.BRIDGE, () => {
+    if (!suppressParamClear) clearGroupDraft('BRIDGE', '桥梁参考模型开关已变化，已清空桥梁旧评估草稿。');
+});
+watch(() => allowResearch.TUNNEL, () => {
+    if (!suppressParamClear) clearGroupDraft('TUNNEL', '隧道参考模型开关已变化，已清空隧道旧评估草稿。');
 });
 
 onMounted(async () => {
@@ -441,7 +590,7 @@ onMounted(async () => {
         const data = await api('/disaster/bootstrap');
         Object.assign(bootstrap, data);
         await Promise.all([platform.loadMap('regions'), platform.loadMap('roads')]);
-        addLog(`已加载 ${bootstrap.assetCount || 0} 处桥隧设施，可在左侧面板圈选评估对象。`);
+        addLog(`已加载 ${bootstrap.assetCount || 0} 处桥隧设施，按距灾害源距离由近到远排列。`);
     } catch (e) {
         ui.toast('灾害评估后台尚未连接');
         addLog(e.message);
@@ -464,34 +613,28 @@ onMounted(async () => {
                                @update:context="Object.assign(debrisContext, $event)"
                                @pick="pickMode = pickMode === 'epicenter' ? '' : 'epicenter'" />
 
-            <AssetEvaluatePanel asset-type="BRIDGE" :candidates="candidates('BRIDGE')"
-                                :selected-ids="bridgeSelected" :result="bridgeResult"
+            <AssetEvaluatePanel asset-type="BRIDGE" :items="bridgeItems"
+                                :results-map="bridgeResultsMap" :selected-asset-id="cardAssetId ?? selectedAssetId"
                                 :allow-research="allowResearch.BRIDGE" :loading="bridgeLoading"
-                                :picking="pickMode === 'asset-BRIDGE'"
-                                @update:selected-ids="bridgeSelected = $event"
                                 @update:allow-research="allowResearch.BRIDGE = $event"
-                                @pick="pickMode = pickMode === 'asset-BRIDGE' ? '' : 'asset-BRIDGE'"
-                                @run="runEvaluate('BRIDGE')"
-                                @select="selectFromPanel"
-                                @inspect="inspectAsset" />
+                                @batch-run="runBatchEvaluate('BRIDGE')"
+                                @select="focusAndShowCard"
+                                @evaluate="openEvalModal" />
 
-            <AssetEvaluatePanel asset-type="TUNNEL" :candidates="candidates('TUNNEL')"
-                                :selected-ids="tunnelSelected" :result="tunnelResult"
+            <AssetEvaluatePanel asset-type="TUNNEL" :items="tunnelItems"
+                                :results-map="tunnelResultsMap" :selected-asset-id="cardAssetId ?? selectedAssetId"
                                 :allow-research="allowResearch.TUNNEL" :loading="tunnelLoading"
-                                :picking="pickMode === 'asset-TUNNEL'"
-                                @update:selected-ids="tunnelSelected = $event"
                                 @update:allow-research="allowResearch.TUNNEL = $event"
-                                @pick="pickMode = pickMode === 'asset-TUNNEL' ? '' : 'asset-TUNNEL'"
-                                @run="runEvaluate('TUNNEL')"
-                                @select="selectFromPanel"
-                                @inspect="inspectAsset" />
+                                @batch-run="runBatchEvaluate('TUNNEL')"
+                                @select="focusAndShowCard"
+                                @evaluate="openEvalModal" />
         </aside>
 
         <section ref="centerCol" class="heavy-center-column">
             <section class="heavy-map-panel disaster-map-panel">
                 <TransportMap ref="mapRef" :regions="mapData.regions" :roads="mapData.roads"
                               :assets="mapAssets" :epicenter="epicenter"
-                              :pick-mode="pickMode" :selected-asset-id="selectedAssetId"
+                              :pick-mode="pickMode" :selected-asset-id="cardAssetId ?? selectedAssetId"
                               :interactive-regions="false" :outline-regions="true"
                               :region-indicator="''" :show-region-labels="regionLabels"
                               @map-click="onMapClick" @asset-click="onAssetClick" />
@@ -510,18 +653,16 @@ onMounted(async () => {
                 <MapLayerControl :open="layerOpen" :base="baseType" :overlays="{...overlays,labels:regionLabels}" :items="layerItems"
                                  @base-change="setBaseLayer" @overlay-change="setOverlay($event.key,$event.checked)" @close="layerOpen=false" />
                 <div v-if="pickMode" class="map-pick-banner">
-                    {{ pickMode === 'epicenter' ? `在地图上点击选取${hazardLabel}源位置`
-                        : pickMode === 'asset-BRIDGE' ? '在地图上点击桥梁标记加入评估'
-                        : '在地图上点击隧道标记加入评估' }}
+                    {{ `在地图上点击选取${hazardLabel}源位置` }}
                     <button class="text-action" @click="pickMode = ''">取消</button>
                 </div>
                 <MapAssetCard :asset="cardAsset"
                               :status="cardAsset?.passabilityStatus || 'PENDING_DATA'"
-                              :subtitle="cardAsset?.damageState ? `${cardAsset.damageState} · IM ${cardAsset.imValue ?? '--'}` : '尚未评估'"
+                              :subtitle="`距灾害源 ${cardAsset?.distanceKm != null ? Number(cardAsset.distanceKm).toFixed(1) + ' km' : '--'} · ${cardAsset?.damageState || '未评估'}`"
                               :evaluate-label="`${hazardLabel}评估`"
                               :evaluating="cardAsset?.assetType === 'TUNNEL' ? tunnelLoading : bridgeLoading"
                               @detail="inspectAsset(cardAsset)"
-                              @evaluate="evaluateFromCard(cardAsset)"
+                              @evaluate="openEvalModal(cardAsset)"
                               @close="cardAssetId = null" />
             </section>
 
@@ -617,11 +758,24 @@ onMounted(async () => {
 
     <AssetDetailModal :asset-id="modalAssetId" mode="disaster"
                       :disaster-result="modalAssetResult"
+                      :distance-km="modalAssetBase?.distanceKm"
                       :hazard-label="hazardLabel"
                       :model-hint="modalModelHint"
                       :show-evaluate-action="true"
-                      @evaluate="evaluateFromCard($event); modalAssetId = null"
+                      @evaluate="openEvalModal($event)"
                       @close="modalAssetId = null" />
+
+    <DisasterEvaluateModal :open="evalModalAssetId != null"
+                           :asset="evalModalAsset"
+                           :result="evalModalResult"
+                           :hazard-label="hazardLabel"
+                           :mode="mode"
+                           :hazard-params="evalModalParams"
+                           :model-hint="evalModalModelHint"
+                           :evaluating="evalModalAsset?.assetType === 'TUNNEL' ? tunnelLoading : bridgeLoading"
+                           :error="evalModalError"
+                           @evaluate="evaluateSingle($event)"
+                           @close="evalModalAssetId = null" />
 
     <Teleport to="body">
         <div v-if="saveDialog.open" class="save-task-overlay" @click.self="closeSave">
