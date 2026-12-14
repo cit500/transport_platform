@@ -2,18 +2,23 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
-import PlatformHeader from '../components/PlatformHeader.vue';
+import { NButton, NInput, NScrollbar, NTag } from 'naive-ui';
+import ScreenShell from '../components/command/ScreenShell.vue';
+import CommandHeader from '../components/command/CommandHeader.vue';
+import CommandCard from '../components/command/CommandCard.vue';
 import TransportMap from '../components/TransportMap.vue';
 import MapAssetCard from '../components/MapAssetCard.vue';
 import EChart from '../components/EChart.vue';
 import { usePlatformStore, useUiStore } from '../stores/platform.js';
 import { api } from '../services/api.js';
 import { assetTypeLabel, passabilityLabel } from '../constants/assetDictionary.js';
+import '../styles/command-home.css';
 
 const platform = usePlatformStore();
 const ui = useUiStore();
 const router = useRouter();
 const { dashboard, mapData } = storeToRefs(platform);
+
 const indicator = ref(null);
 const selectedRegion = ref(null);
 const selectedAssetId = ref(null);
@@ -25,58 +30,152 @@ const search = ref('');
 const chat = reactive([{ role: 'assistant', text: '欢迎进入交通网络多灾韧性评价可视化平台。' }]);
 const message = ref('');
 const loadingError = ref('');
-const damageColors = { DS0:'#39c889', DS1:'#76c76b', DS2:'#f6c85f', DS3:'#f3a654', DS4:'#ef6b75' };
-const damageRanges = { DS0:'0–20%', DS1:'20–40%', DS2:'40–60%', DS3:'60–80%', DS4:'80–100%' };
-const indicatorOptions = [['resilienceIndex','韧性指数'],['connectivityScore','路网连通度'],['recoveryCapacity','灾害恢复能力']];
+
+const damageColors = { DS0: '#2dd496', DS1: '#38d9f5', DS2: '#f6c85f', DS3: '#f59e42', DS4: '#f45d6d' };
+const damageRanges = { DS0: '0–20%', DS1: '20–40%', DS2: '40–60%', DS3: '60–80%', DS4: '80–100%' };
+const indicatorOptions = [['resilienceIndex', '韧性指数'], ['connectivityScore', '路网连通度'], ['recoveryCapacity', '灾害恢复能力']];
 const indicatorLabel = computed(() => Object.fromEntries(indicatorOptions)[indicator.value] || '行政区划');
-const format = (v, digits=0) => Number(v || 0).toLocaleString('zh-CN',{maximumFractionDigits:digits});
+const format = (v, digits = 0) => Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: digits });
+
 const average = (key) => {
     const values = (dashboard.value.regions || []).filter((row) => row[key] != null).map((row) => Number(row[key])).filter(Number.isFinite);
     return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
 };
+
 const overallMetric = computed(() => ({
     regionName: '重庆市总体',
     resilienceIndex: dashboard.value.resilienceOverall?.resilienceIndex ?? average('resilienceIndex'),
     connectivityScore: dashboard.value.resilienceOverall?.connectivityScore ?? average('connectivityScore'),
     recoveryCapacity: dashboard.value.resilienceOverall?.recoveryCapacity ?? average('recoveryCapacity')
 }));
+
 const metric = computed(() => selectedRegion.value || overallMetric.value);
 const radarMetrics = computed(() => [
-    ['resilienceIndex','韧性指数'],['connectivityScore','路网连通度'],['recoveryCapacity','灾害恢复能力']
+    ['resilienceIndex', '韧性指数'], ['connectivityScore', '路网连通度'], ['recoveryCapacity', '灾害恢复能力']
 ].map(([key, name]) => ({ name, value: metric.value[key] == null ? null : Number(metric.value[key]) })));
+
 const resilienceRadarOption = computed(() => ({
-    title: {
-        text: metric.value.regionName,
-        left: 8, top: 6,
-        textStyle: { color: '#8fdfff', fontSize: 13, fontWeight: 500 },
-        backgroundColor: 'rgba(3, 30, 54, .88)',
-        borderColor: 'rgba(68, 201, 251, .35)',
-        borderWidth: 1,
-        borderRadius: 3,
-        padding: [4, 10]
+    tooltip: {
+        trigger: 'item',
+        backgroundColor: 'rgba(8, 24, 46, 0.94)',
+        borderColor: 'rgba(56, 217, 245, 0.45)',
+        textStyle: { color: '#eaf4ff', fontSize: 12 },
+        formatter: (params) => `${params.name}<br/>${radarMetrics.value.map((item) => `${item.name}：${item.value == null ? '暂无结果' : item.value.toFixed(1)}`).join('<br/>')}`
     },
-    tooltip: { trigger: 'item', formatter: (params) => `${params.name}<br/>${radarMetrics.value.map((item) => `${item.name}：${item.value == null ? '暂无结果' : item.value.toFixed(1)}`).join('<br/>')}` },
     radar: {
-        center: ['50%', '56%'], radius: '58%', splitNumber: 4,
+        center: ['50%', '58%'],
+        radius: '52%',
+        nameGap: 8,
+        splitNumber: 4,
         indicator: radarMetrics.value.map((item) => ({ name: `${item.name}\n${item.value == null ? '—' : item.value.toFixed(1)}`, max: 100 })),
-        axisName: { color: '#a9c8df', fontSize: 12, lineHeight: 17 },
-        axisLine: { lineStyle: { color: 'rgba(102, 153, 207, .35)' } },
-        splitLine: { lineStyle: { color: 'rgba(102, 153, 207, .26)' } },
-        splitArea: { areaStyle: { color: ['rgba(28, 55, 88, .08)', 'rgba(28, 55, 88, .22)'] } }
+        axisName: { color: '#b2cde3', fontSize: 12, lineHeight: 16 },
+        axisLine: { lineStyle: { color: 'rgba(64, 174, 238, 0.28)' } },
+        splitLine: { lineStyle: { color: 'rgba(64, 174, 238, 0.2)' } },
+        splitArea: { areaStyle: { color: ['rgba(18, 55, 94, 0.08)', 'rgba(18, 55, 94, 0.22)'] } }
     },
-    series: [{ type: 'radar', symbol: 'circle', symbolSize: 5,
-        lineStyle: { color: '#5b9dff', width: 2 }, itemStyle: { color: '#79d7ff' },
-        areaStyle: { color: 'rgba(67, 160, 245, .28)' },
+    series: [{
+        type: 'radar',
+        symbol: 'circle',
+        symbolSize: 5,
+        lineStyle: { color: '#38d9f5', width: 2 },
+        itemStyle: { color: '#8ef0ff' },
+        areaStyle: { color: 'rgba(56, 217, 245, 0.22)' },
         data: [{ name: metric.value.regionName, value: radarMetrics.value.map((item) => Math.max(0, Math.min(100, item.value || 0))) }]
     }]
 }));
-const damageOption = computed(() => ({ color:(dashboard.value.damageDistribution||[]).map(x=>damageColors[x.name]), tooltip:{trigger:'item',formatter:(item)=>`${item.name}（${damageRanges[item.name]}）<br/>${item.value} 处`}, series:[{type:'pie',radius:['70%','90%'],label:{show:false},data:dashboard.value.damageDistribution||[]}]}));
-const gaugeOption = (value, name) => ({ series:[{type:'gauge',startAngle:210,endAngle:-30,radius:'92%',progress:{show:true,width:7},axisLine:{lineStyle:{width:7}},pointer:{show:false},axisTick:{show:false},splitLine:{show:false},axisLabel:{show:false},title:{offsetCenter:[0,'68%'],fontSize:11},detail:{offsetCenter:[0,'2%'],formatter:value==null?'暂无结果':'{value}%',fontSize:18},data:[{value:value==null?0:Number(Number(value).toFixed(1)),name}]}] });
-const assistantAnswers = computed(() => Object.fromEntries((dashboard.value.assistantQuestions||[]).map(x=>[x.questionCode,x.answerText])));
+
+const totalDamagedAssessed = computed(() =>
+    (dashboard.value.damageDistribution || []).reduce((sum, item) => sum + Number(item.value || 0), 0)
+);
+
+const damageOption = computed(() => ({
+    color: (dashboard.value.damageDistribution || []).map((x) => damageColors[x.name]),
+    tooltip: {
+        trigger: 'item',
+        backgroundColor: 'rgba(8, 24, 46, 0.94)',
+        borderColor: 'rgba(56, 217, 245, 0.45)',
+        textStyle: { color: '#eaf4ff', fontSize: 12 },
+        formatter: (item) => `${item.name}（${damageRanges[item.name]}）<br/>${item.value} 处`
+    },
+    title: {
+        text: `${totalDamagedAssessed.value} 处`,
+        subtext: '受损统计',
+        left: 'center',
+        top: '33%',
+        itemGap: 2,
+        textStyle: { color: '#eaf4ff', fontSize: 16, fontWeight: 700 },
+        subtextStyle: { color: '#7ea3c4', fontSize: 10 }
+    },
+    series: [{
+        type: 'pie',
+        radius: ['62%', '84%'],
+        center: ['50%', '50%'],
+        padAngle: 2,
+        itemStyle: { borderRadius: 2 },
+        label: { show: false },
+        data: dashboard.value.damageDistribution || []
+    }]
+}));
+
+const gaugeOption = (value, name, accentColor = '#38d9f5') => ({
+    series: [{
+        type: 'gauge',
+        startAngle: 215,
+        endAngle: -35,
+        radius: '88%',
+        center: ['50%', '52%'],
+        progress: { show: true, width: 8, roundCap: true, itemStyle: { color: accentColor } },
+        axisLine: { roundCap: true, lineStyle: { width: 8, color: [[1, 'rgba(64, 174, 238, 0.16)']] } },
+        pointer: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: { show: false },
+        title: { offsetCenter: [0, '68%'], fontSize: 12, color: '#9ec0dc' },
+        detail: {
+            offsetCenter: [0, '0%'],
+            formatter: value == null ? '暂无' : '{value}%',
+            fontSize: 20,
+            fontWeight: 700,
+            color: '#eaf4ff'
+        },
+        data: [{ value: value == null ? 0 : Number(Number(value).toFixed(1)), name }]
+    }]
+});
+
+function heavyTagType(status) {
+    if (status === 'PASS') return 'success';
+    if (status === 'CONDITIONAL') return 'warning';
+    if (status === 'BLOCKED') return 'error';
+    return 'default';
+}
+
+const tickerNotices = computed(() => {
+    const raw = dashboard.value.hazardNotices || [];
+    if (raw.length) {
+        return raw.map((n) => ({ id: n.id, text: `${n.regionName} · ${n.content}` }));
+    }
+    return [
+        { id: 'fallback-1', text: '重庆市域监测 · 当前暂无最新突发地质灾害告警，全库在役桥隧运行态势平稳' },
+        { id: 'fallback-2', text: '基准重车（40t/6轴）· 限载限界实时规则已启用，可切换卫星/电子图查看桥隧状态' }
+    ];
+});
+
+const assistantAnswers = computed(() => Object.fromEntries((dashboard.value.assistantQuestions || []).map((x) => [x.questionCode, x.answerText])));
 const assistantBusy = ref(false);
 const assistantStageCollapsed = ref(false);
 const chatScrollRef = ref();
-async function scrollChatToBottom() { await nextTick(); const el = chatScrollRef.value; if (el) el.scrollTop = el.scrollHeight; }
+
+async function scrollChatToBottom() {
+    await nextTick();
+    const scroller = chatScrollRef.value;
+    if (!scroller) return;
+    if (typeof scroller.scrollTo === 'function') {
+        scroller.scrollTo({ top: 999999 });
+    } else if (scroller.scrollTop != null) {
+        scroller.scrollTop = scroller.scrollHeight;
+    }
+}
+
 async function ask(code, text) {
     const question = (typeof text === 'string' ? text : '').trim() || message.value.trim();
     if (!question || assistantBusy.value) return;
@@ -92,8 +191,12 @@ async function ask(code, text) {
         pending.text = answer || '抱歉，我暂时没有生成有效回答，请换个问法试试。';
     } catch (e) {
         pending.text = assistantAnswers.value[code] || `大模型服务暂不可用（${e.message}），请稍后重试。`;
-    } finally { assistantBusy.value = false; scrollChatToBottom(); }
+    } finally {
+        assistantBusy.value = false;
+        scrollChatToBottom();
+    }
 }
+
 const mapAssets = computed(() => {
     const heavyById = new Map((dashboard.value.heavyResults || []).map((item) => [Number(item.assetId), item]));
     return (mapData.value.assets?.features || []).map((f) => {
@@ -108,6 +211,7 @@ const mapAssets = computed(() => {
         };
     });
 });
+
 const selectedMapAsset = computed(() => {
     if (baseLayer.value === 'administrative' || !visibleLayers.assets || selectedAssetId.value == null) return null;
     const id = Number(selectedAssetId.value);
@@ -122,18 +226,42 @@ const selectedMapAsset = computed(() => {
         damageLevel: damage?.damageLevel || '暂无'
     };
 });
+
 function onAssetClick(asset) {
     const id = Number(asset?.id ?? asset?.assetId);
     if (Number.isFinite(id)) selectedAssetId.value = id;
 }
-function findRegion(){const name=search.value.trim();if(!name)return;const found=(dashboard.value.regions||[]).find(x=>x.regionName?.includes(name));if(found){setBaseLayer('administrative');selectedRegion.value=found;mapRef.value?.selectRegion(found.regionName);}else ui.toast('未找到匹配行政区');}
-function showOverall(){selectedRegion.value=null;mapRef.value?.selectRegion(null);}
+
+function onMapBlankClick() {
+    selectedAssetId.value = null;
+    layerPanelOpen.value = false;
+}
+
+function findRegion() {
+    const name = search.value.trim();
+    if (!name) return;
+    const found = (dashboard.value.regions || []).find((x) => x.regionName?.includes(name));
+    if (found) {
+        setBaseLayer('administrative');
+        selectedRegion.value = found;
+        mapRef.value?.selectRegion(found.regionName);
+    } else {
+        ui.toast('未找到匹配行政区');
+    }
+}
+
+function showOverall() {
+    selectedRegion.value = null;
+    mapRef.value?.selectRegion(null);
+}
+
 function setLayer(name, checked) {
     if (baseLayer.value === 'administrative' || !['roads', 'assets'].includes(name)) return;
     visibleLayers[name] = checked;
     if (name === 'assets' && !checked) selectedAssetId.value = null;
     mapRef.value?.toggleLayer(name, checked);
 }
+
 function setBaseLayer(name) {
     if (!['administrative', 'satellite', 'electronic'].includes(name)) return;
     baseLayer.value = name;
@@ -150,63 +278,453 @@ function setBaseLayer(name) {
     }
     layerPanelOpen.value = false;
 }
-function toggleIndicator(name) { indicator.value = indicator.value === name ? null : name; }
-onMounted(async()=>{try{await Promise.all([platform.loadDashboard(),platform.loadMap('regions'),platform.loadMap('roads'),platform.loadMap('assets')]);}catch(e){loadingError.value=e.message;ui.toast('后台未连接，页面已使用空状态');}});
+
+function toggleIndicator(name) {
+    indicator.value = indicator.value === name ? null : name;
+}
+
+onMounted(async () => {
+    try {
+        await Promise.all([
+            platform.loadDashboard(),
+            platform.loadMap('regions'),
+            platform.loadMap('roads'),
+            platform.loadMap('assets')
+        ]);
+    } catch (e) {
+        loadingError.value = e.message;
+        ui.toast('后台未连接，页面已使用空状态');
+    }
+});
 </script>
 
 <template>
-<div class="dashboard-v2"><PlatformHeader :show-admin-menu="true" />
-<main class="dashboard-main">
-<aside class="dashboard-column dashboard-left-column">
-  <section class="tech-panel overview-panel"><h2 class="tech-panel-title">数据概览</h2><span class="demo-badge">{{ loadingError?'后台离线':'后台数据' }}</span><div class="overview-grid">
-    <article class="overview-metric overview-primary"><span>行政区数</span><strong>{{ format(dashboard.overview.regionCount) }}</strong><small>个</small><i class="metric-map-icon"></i></article>
-    <article class="overview-metric"><span>道路总数</span><strong>{{ format(dashboard.overview.roadCount) }}</strong><small>条</small></article><article class="overview-metric"><span>道路总里程</span><strong>{{ format(dashboard.overview.roadLengthKm,1) }}</strong><small>km</small></article><article class="overview-metric"><span>桥梁总数</span><strong>{{ format(dashboard.overview.bridgeCount) }}</strong><small>座</small></article><article class="overview-metric"><span>隧道总数</span><strong>{{ format(dashboard.overview.tunnelCount) }}</strong><small>座</small></article>
-  </div></section>
-  <section class="tech-panel heavy-panel"><h2 class="tech-panel-title">重车通行概况</h2><span class="demo-badge">基准重车实时判定</span><div class="vehicle-summary"><div class="vehicle-icon">▰</div><div><strong>{{ dashboard.defaultVehicle.profileName||'基准重车（40t）' }}</strong><p>{{ dashboard.defaultVehicle.grossWeightTon||'--' }}t · {{ dashboard.defaultVehicle.axleCount||'--' }}轴 · {{ dashboard.defaultVehicle.vehicleLengthM||'--' }} × {{ dashboard.defaultVehicle.vehicleWidthM||'--' }} × {{ dashboard.defaultVehicle.vehicleHeightM||'--' }}m</p></div><button class="tiny-action" @click="router.push({name:'admin-data'})">参数</button></div>
-  <div class="pass-rate-row"><EChart class="pass-gauge" :option="gaugeOption(dashboard.passSummary?.find(x=>x.assetType==='BRIDGE')?.strictPassRate,'桥梁通行率')"/><EChart class="pass-gauge" :option="gaugeOption(dashboard.passSummary?.find(x=>x.assetType==='TUNNEL')?.strictPassRate,'隧道通行率')"/></div>
-  <div class="mini-section-heading"><span>桥隧通行结果</span><span>已判定 {{ dashboard.heavyResults.filter(x=>x.passabilityStatus && x.passabilityStatus!=='PENDING_DATA').length }} / {{ dashboard.heavyResults.length }}</span></div>
-  <div class="result-scroll scroll-region"><div v-for="item in dashboard.heavyResults" :key="item.assetId" class="result-row" :title="item.recommendedAction || item.restrictionReason || '暂无评估结果'"><div class="result-name"><strong>{{ item.assetName }}</strong><small>{{ item.restrictionReason||'暂无评估结果' }}</small></div><span class="result-type">{{ assetTypeLabel(item.assetType) }}</span><span class="result-badge" :class="item.passabilityStatus==='PASS'?'result-pass':item.passabilityStatus==='CONDITIONAL'?'result-condition':item.passabilityStatus==='BLOCKED'?'result-blocked':'result-pending'">{{ passabilityLabel(item.passabilityStatus) }}</span></div><p v-if="!dashboard.heavyResults?.length" class="empty-tip">暂无在役桥隧设施</p></div></section>
-</aside>
-<section class="dashboard-center-column">
-  <section class="map-panel" :class="{'is-administrative':baseLayer==='administrative'}">
-    <TransportMap ref="mapRef" class-name="overview-map" :class="{'is-administrative':baseLayer==='administrative'}" :regions="mapData.regions" :region-details="dashboard.regions" :region-indicator="indicator" :roads="mapData.roads" :assets="mapAssets" :selected-asset-id="selectedAssetId" :default-layer-visibility="visibleLayers" default-base="administrative" :decorated-regions="true" :show-region-labels="baseLayer==='administrative'" @region-click="selectedRegion=$event.details" @asset-click="onAssetClick" @map-click="selectedAssetId=null"/>
-    <MapAssetCard v-if="selectedMapAsset" :asset="selectedMapAsset" :status="selectedMapAsset.status" :reason="selectedMapAsset.restrictionReason" :damage-level="selectedMapAsset.damageLevel" :readonly="true" @close="selectedAssetId=null" />
-    <div class="map-grid-overlay" :class="{'is-district-grid':baseLayer==='administrative'}"></div>
-    <div v-if="baseLayer==='administrative'" class="indicator-switcher" aria-label="行政区指标">
-      <button v-for="item in indicatorOptions" :key="item[0]" class="indicator-button" :class="{'is-active':indicator===item[0]}" :aria-pressed="indicator===item[0]" @click="toggleIndicator(item[0])">{{ item[1] }}</button>
-    </div>
-    <form class="map-search-box" @submit.prevent="findRegion"><input v-model="search" type="search" placeholder="搜索行政区"><button title="搜索">⌕</button></form>
-    <div class="map-tool-rail"><button title="放大" @click="mapRef.zoomIn()">＋</button><button title="缩小" @click="mapRef.zoomOut()">−</button><button title="复位" @click="mapRef.reset()">⌂</button><button title="图层" :aria-expanded="layerPanelOpen" @click.stop="layerPanelOpen=!layerPanelOpen">▱</button></div>
-    <div class="map-layer-popover" :class="{'is-open':layerPanelOpen}" @click.stop>
-      <div class="map-layer-section-title"><strong>地图模式</strong><small>始终选择一种</small></div>
-      <div class="map-base-options" role="radiogroup" aria-label="地图模式">
-        <button v-for="mode in [['administrative','行政区划'],['satellite','卫星地图'],['electronic','电子地图']]" :key="mode[0]" type="button" role="radio" :class="{'is-active':baseLayer===mode[0]}" :aria-checked="baseLayer===mode[0]" @click="setBaseLayer(mode[0])">{{ mode[1] }}</button>
-      </div>
-      <div class="layer-divider"></div>
-      <strong>业务叠加图层</strong>
-      <template v-if="baseLayer!=='administrative'">
-        <label><input :checked="visibleLayers.roads" type="checkbox" @change="setLayer('roads',$event.target.checked)"> 高速/快速路网</label>
-        <label><input :checked="visibleLayers.assets" type="checkbox" @change="setLayer('assets',$event.target.checked)"> 桥梁隧道</label>
-      </template>
-      <p v-else class="map-layer-hint">切换至卫星或电子地图后可叠加路网和桥隧。</p>
-    </div>
-    <div class="map-caption"><span class="pulse-dot"></span><span>{{ selectedRegion?.regionName||'重庆市' }} · {{ baseLayer==='administrative' ? indicatorLabel : baseLayer==='satellite' ? '卫星地图' : '电子地图' }}</span></div>
-    <div v-if="baseLayer==='administrative' && indicator" class="dynamic-map-legend metric-gradient-legend" :aria-label="`${indicatorLabel}连续颜色图例`"><span>低 0</span><i></i><span>50 中</span><i></i><span>100 高</span></div>
-    <div v-else-if="baseLayer==='administrative'" class="map-district-hint">悬停区县查看详情 · 点击指标可为区划着色</div>
-    <div v-else-if="visibleLayers.assets" class="dynamic-map-legend asset-status-legend" aria-label="桥隧通行状态图例">
-      <span class="map-legend-item"><i class="legend-pass"></i>可通行</span>
-      <span class="map-legend-item"><i class="legend-conditional"></i>条件通行</span>
-      <span class="map-legend-item"><i class="legend-blocked"></i>禁止通行</span>
-      <span class="map-legend-item"><i class="legend-pending"></i>待核查</span>
-    </div>
-  </section>
-  <section class="geological-ticker"><div class="ticker-label"><span class="alert-pulse"></span>灾害动态</div><div class="ticker-viewport"><div class="ticker-track"><span v-for="n in dashboard.hazardNotices" :key="n.id" class="ticker-event">{{ n.regionName }} · {{ n.content }}</span></div></div></section>
-</section>
-<aside class="dashboard-column dashboard-right-column">
- <section class="tech-panel risk-panel"><h2 class="tech-panel-title">灾害评估概况</h2><span class="demo-badge">桥隧受损</span>
-  <div class="risk-summary-row"><EChart class="risk-pie-chart" :option="damageOption"/><div class="risk-legend-summary"><div v-for="item in dashboard.damageDistribution" :key="item.name" class="risk-summary-item"><i :style="{background:damageColors[item.name]}"></i><span>{{ item.name }}（{{ damageRanges[item.name] }}）</span><strong>{{ item.value }}处</strong></div></div></div>
-  <div class="asset-damage-list scroll-region"><div v-for="asset in dashboard.damageResults" :key="asset.assetId" class="asset-damage-row" :title="asset.evaluatedAt ? `最近评估：${asset.evaluatedAt}` : '暂无评估结果'"><strong>{{ asset.assetName }}</strong><span class="asset-damage-score">{{ asset.damageProbability == null ? '—' : `${Number(asset.damageProbability).toFixed(1)}%` }}</span><span class="asset-damage-level" :style="{color:damageColors[asset.damageLevel]||'#7894aa',borderColor:damageColors[asset.damageLevel]||'#526f84'}">{{ asset.damageLevel||'暂无' }}</span></div><p v-if="!dashboard.damageResults?.length" class="empty-tip">暂无桥隧设施</p></div></section>
-<section class="tech-panel resilience-panel"><h2 class="tech-panel-title">区域韧性概况</h2><span class="demo-badge">区域结果</span><div class="resilience-radar-wrap"><EChart class="resilience-radar" :option="resilienceRadarOption"/><button v-if="selectedRegion" class="radar-reset-region" @click="showOverall">查看重庆市总体</button></div></section>
- <section class="tech-panel assistant-panel"><h2 class="tech-panel-title">数字人助手</h2><span class="assistant-status"><i></i>在线</span><div class="assistant-stage" :class="{'is-collapsed':assistantStageCollapsed}"><div class="assistant-avatar"><div class="avatar-head"></div><div class="avatar-body"></div><span>韧安助手</span></div><div class="assistant-bubble">您好，我可以介绍平台功能和评估模块。</div></div><div class="assistant-chat-wrap"><button class="assistant-collapse" :class="{'is-collapsed':assistantStageCollapsed}" :title="assistantStageCollapsed?'展开形象':'收起形象'" :aria-label="assistantStageCollapsed?'展开形象':'收起形象'" @click="assistantStageCollapsed=!assistantStageCollapsed"></button><div ref="chatScrollRef" class="assistant-chat"><div v-for="(m,i) in chat" :key="i" class="chat-message" :class="m.role==='assistant'?'assistant-message':'user-message'">{{ m.text }}</div></div></div><div class="assistant-prompts"><button @click="ask('platform','平台有哪些功能？')">平台有哪些功能？</button><button @click="ask('map','地图颜色代表什么？')">地图颜色代表什么？</button><button @click="ask('heavy','如何进行重车评估？')">如何进行重车评估？</button></div><form class="assistant-input-row" @submit.prevent="ask('',message)"><input v-model="message" :disabled="assistantBusy" placeholder="请输入您想了解的问题"><button :disabled="assistantBusy">{{ assistantBusy ? '…' : '发送' }}</button></form></section>
-</aside></main></div>
+    <ScreenShell @resized="mapRef?.resize()">
+        <CommandHeader />
+
+        <main class="cm-main">
+            <!-- 左侧面板：数据概览 + 重车通行评估 -->
+            <aside class="cm-col cm-col-left">
+                <CommandCard title="数据概览" card-class="cm-card-overview">
+                    <template #extra>
+                        <NTag size="small" round :bordered="false" :type="loadingError ? 'error' : 'info'">
+                            {{ loadingError ? '后台离线' : '后台数据' }}
+                        </NTag>
+                    </template>
+
+                    <div class="cm-hero-kpi">
+                        <div class="cm-hero-kpi-left">
+                            <span class="cm-hero-label">行政区数</span>
+                            <strong class="cm-hero-value">
+                                {{ format(dashboard.overview.regionCount) }}<small>个</small>
+                            </strong>
+                        </div>
+                        <svg class="cm-hero-map-glyph" viewBox="0 0 56 30" aria-hidden="true">
+                            <polygon points="3,12 12,3 23,9 33,2 44,10 53,6 49,25 35,29 24,22 10,27" />
+                        </svg>
+                    </div>
+
+                    <div class="cm-kpi-grid">
+                        <article class="cm-kpi-tile">
+                            <span>道路总数</span>
+                            <strong>{{ format(dashboard.overview.roadCount) }}<small>条</small></strong>
+                        </article>
+                        <article class="cm-kpi-tile">
+                            <span>道路总里程</span>
+                            <strong>{{ format(dashboard.overview.roadLengthKm, 1) }}<small>km</small></strong>
+                        </article>
+                        <article class="cm-kpi-tile">
+                            <span>桥梁总数</span>
+                            <strong>{{ format(dashboard.overview.bridgeCount) }}<small>座</small></strong>
+                        </article>
+                        <article class="cm-kpi-tile">
+                            <span>隧道总数</span>
+                            <strong>{{ format(dashboard.overview.tunnelCount) }}<small>座</small></strong>
+                        </article>
+                    </div>
+                </CommandCard>
+
+                <CommandCard title="重车通行评估" card-class="cm-card-heavy">
+                    <template #extra>
+                        <NTag size="small" round :bordered="false" type="info">基准重车实时判定</NTag>
+                    </template>
+
+                    <div class="cm-vehicle-bar">
+                        <div class="cm-vehicle-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24">
+                                <path d="M2 16V6h12v10H2Zm12-7h4l3 4v3h-7V9Z" />
+                                <circle cx="6.5" cy="17.5" r="2" />
+                                <circle cx="17.5" cy="17.5" r="2" />
+                            </svg>
+                        </div>
+                        <div class="cm-vehicle-info">
+                            <strong>{{ dashboard.defaultVehicle.profileName || '基准重车（40t）' }}</strong>
+                            <p>
+                                {{ dashboard.defaultVehicle.grossWeightTon || '--' }}t ·
+                                {{ dashboard.defaultVehicle.axleCount || '--' }}轴 ·
+                                {{ dashboard.defaultVehicle.vehicleLengthM || '--' }} ×
+                                {{ dashboard.defaultVehicle.vehicleWidthM || '--' }} ×
+                                {{ dashboard.defaultVehicle.vehicleHeightM || '--' }}m
+                            </p>
+                        </div>
+                        <NButton size="tiny" secondary type="info" @click="router.push({ name: 'admin-data' })">
+                            参数
+                        </NButton>
+                    </div>
+
+                    <div class="cm-gauge-row">
+                        <EChart
+                            class="cm-gauge-item"
+                            :option="gaugeOption(dashboard.passSummary?.find((x) => x.assetType === 'BRIDGE')?.strictPassRate, '桥梁通行率', '#38d9f5')"
+                        />
+                        <EChart
+                            class="cm-gauge-item"
+                            :option="gaugeOption(dashboard.passSummary?.find((x) => x.assetType === 'TUNNEL')?.strictPassRate, '隧道通行率', '#2dd496')"
+                        />
+                    </div>
+
+                    <div class="cm-section-bar">
+                        <span>桥隧通行结果</span>
+                        <small>
+                            已判定 {{ dashboard.heavyResults.filter((x) => x.passabilityStatus && x.passabilityStatus !== 'PENDING_DATA').length }} /
+                            {{ dashboard.heavyResults.length }}
+                        </small>
+                    </div>
+
+                    <NScrollbar class="cm-scroll-list">
+                        <div
+                            v-for="item in dashboard.heavyResults"
+                            :key="item.assetId"
+                            class="cm-heavy-row"
+                            :title="item.recommendedAction || item.restrictionReason || '暂无评估结果'"
+                        >
+                            <div class="cm-heavy-name">
+                                <strong>{{ item.assetName }}</strong>
+                                <small>{{ item.restrictionReason || '暂无评估结果' }}</small>
+                            </div>
+                            <span class="cm-heavy-type">{{ assetTypeLabel(item.assetType) }}</span>
+                            <NTag size="small" :type="heavyTagType(item.passabilityStatus)">
+                                {{ passabilityLabel(item.passabilityStatus) }}
+                            </NTag>
+                        </div>
+                        <p v-if="!dashboard.heavyResults?.length" class="cm-empty-tip">暂无在役桥隧设施</p>
+                    </NScrollbar>
+                </CommandCard>
+            </aside>
+
+            <!-- 中间主区域：地图 + 底部灾害动态 -->
+            <section class="cm-col cm-col-center">
+                <section class="cm-map-card">
+                    <div class="cm-map-stage">
+                        <TransportMap
+                            ref="mapRef"
+                            class-name="overview-map"
+                            :class="{ 'is-administrative': baseLayer === 'administrative' }"
+                            :regions="mapData.regions"
+                            :region-details="dashboard.regions"
+                            :region-indicator="indicator"
+                            :roads="mapData.roads"
+                            :assets="mapAssets"
+                            :selected-asset-id="selectedAssetId"
+                            :default-layer-visibility="visibleLayers"
+                            default-base="administrative"
+                            :decorated-regions="true"
+                            :show-region-labels="baseLayer === 'administrative'"
+                            @region-click="selectedRegion = $event.details"
+                            @asset-click="onAssetClick"
+                            @map-click="onMapBlankClick"
+                        />
+
+                        <MapAssetCard
+                            v-if="selectedMapAsset"
+                            :asset="selectedMapAsset"
+                            :status="selectedMapAsset.status"
+                            :reason="selectedMapAsset.restrictionReason"
+                            :damage-level="selectedMapAsset.damageLevel"
+                            :readonly="true"
+                            @close="selectedAssetId = null"
+                        />
+
+                        <div class="map-grid-overlay" :class="{ 'is-district-grid': baseLayer === 'administrative' }"></div>
+
+                        <!-- 地图上侧：状态标题 + 行政区搜索框 -->
+                        <div class="cm-map-top">
+                            <div class="cm-map-caption">
+                                <span class="cm-pulse-dot"></span>
+                                <span>
+                                    {{ selectedRegion?.regionName || '重庆市' }} ·
+                                    {{ baseLayer === 'administrative' ? indicatorLabel : baseLayer === 'satellite' ? '卫星地图' : '电子地图' }}
+                                </span>
+                            </div>
+
+                            <form class="cm-map-search" @submit.prevent="findRegion">
+                                <NInput
+                                    v-model:value="search"
+                                    size="small"
+                                    clearable
+                                    placeholder="搜索行政区"
+                                    aria-label="搜索行政区"
+                                />
+                                <button type="submit" class="cm-search-btn" title="搜索" aria-label="搜索行政区">⌕</button>
+                            </form>
+                        </div>
+
+                        <!-- 地图左下角：图例 + 底图与指标/图层切换按钮 -->
+                        <div class="cm-map-bottom-left">
+                            <div
+                                v-if="baseLayer === 'administrative' && indicator"
+                                class="cm-map-legend"
+                                :aria-label="`${indicatorLabel}连续颜色图例`"
+                            >
+                                <span>低 0</span>
+                                <i class="cm-gradient-bar is-low"></i>
+                                <span>50 中</span>
+                                <i class="cm-gradient-bar is-high"></i>
+                                <span>100 高</span>
+                            </div>
+                            <div v-else-if="baseLayer === 'administrative'" class="cm-map-legend">
+                                悬停区县查看详情 · 点击指标可为区划着色
+                            </div>
+                            <div v-else-if="visibleLayers.assets" class="cm-map-legend" aria-label="桥隧通行状态图例">
+                                <span class="cm-legend-dot-item"><i class="is-pass"></i>可通行</span>
+                                <span class="cm-legend-dot-item"><i class="is-conditional"></i>条件通行</span>
+                                <span class="cm-legend-dot-item"><i class="is-blocked"></i>禁止通行</span>
+                                <span class="cm-legend-dot-item"><i class="is-pending"></i>待核查</span>
+                            </div>
+
+                            <div class="cm-switcher-bar">
+                                <div class="cm-pill-group" role="radiogroup" aria-label="底图切换">
+                                    <button
+                                        v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
+                                        :key="mode[0]"
+                                        type="button"
+                                        role="radio"
+                                        class="cm-pill-btn"
+                                        :class="{ 'is-active': baseLayer === mode[0] }"
+                                        :aria-checked="baseLayer === mode[0]"
+                                        @click="setBaseLayer(mode[0])"
+                                    >
+                                        {{ mode[1] }}
+                                    </button>
+                                </div>
+
+                                <div v-if="baseLayer === 'administrative'" class="cm-pill-group" aria-label="行政区指标">
+                                    <button
+                                        v-for="item in indicatorOptions"
+                                        :key="item[0]"
+                                        type="button"
+                                        class="cm-pill-btn"
+                                        :class="{ 'is-active': indicator === item[0] }"
+                                        :aria-pressed="indicator === item[0]"
+                                        @click="toggleIndicator(item[0])"
+                                    >
+                                        {{ item[1] }}
+                                    </button>
+                                </div>
+                                <div v-else class="cm-pill-group" aria-label="业务图层开关">
+                                    <button
+                                        type="button"
+                                        class="cm-pill-btn"
+                                        :class="{ 'is-active': visibleLayers.roads }"
+                                        :aria-pressed="visibleLayers.roads"
+                                        @click="setLayer('roads', !visibleLayers.roads)"
+                                    >
+                                        道路网
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="cm-pill-btn"
+                                        :class="{ 'is-active': visibleLayers.assets }"
+                                        :aria-pressed="visibleLayers.assets"
+                                        @click="setLayer('assets', !visibleLayers.assets)"
+                                    >
+                                        桥梁隧道
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 地图右下角：水平排列控制工具 -->
+                        <div class="cm-map-bottom-right">
+                            <div class="cm-map-tools">
+                                <button type="button" title="放大" aria-label="放大" @click="mapRef.zoomIn()">＋</button>
+                                <button type="button" title="缩小" aria-label="缩小" @click="mapRef.zoomOut()">−</button>
+                                <button type="button" title="复位" aria-label="复位" @click="mapRef.reset()">⌂</button>
+                                <button
+                                    type="button"
+                                    title="图层设置"
+                                    aria-label="图层设置"
+                                    :aria-expanded="layerPanelOpen"
+                                    @click.stop="layerPanelOpen = !layerPanelOpen"
+                                >
+                                    ▱
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="layerPanelOpen" class="cm-layer-popover" @click.stop>
+                            <div class="cm-layer-title">
+                                <strong>地图模式</strong>
+                                <small>始终选择一种</small>
+                            </div>
+                            <div class="cm-layer-modes" role="radiogroup" aria-label="地图模式">
+                                <button
+                                    v-for="mode in [['administrative', '行政区划'], ['satellite', '卫星地图'], ['electronic', '电子地图']]"
+                                    :key="mode[0]"
+                                    type="button"
+                                    role="radio"
+                                    :class="{ 'is-active': baseLayer === mode[0] }"
+                                    :aria-checked="baseLayer === mode[0]"
+                                    @click="setBaseLayer(mode[0])"
+                                >
+                                    {{ mode[1] }}
+                                </button>
+                            </div>
+                            <div class="cm-layer-divider"></div>
+                            <strong style="color: #38d9f5;">业务叠加图层</strong>
+                            <template v-if="baseLayer !== 'administrative'">
+                                <label class="cm-layer-check">
+                                    <input :checked="visibleLayers.roads" type="checkbox" @change="setLayer('roads', $event.target.checked)" />
+                                    高速/快速路网
+                                </label>
+                                <label class="cm-layer-check">
+                                    <input :checked="visibleLayers.assets" type="checkbox" @change="setLayer('assets', $event.target.checked)" />
+                                    桥梁隧道
+                                </label>
+                            </template>
+                            <p v-else class="cm-layer-hint">切换至卫星或电子地图后可叠加路网和桥隧。</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 底部一栏：保持灾害动态 -->
+                <section class="cm-ticker" aria-label="灾害动态">
+                    <div class="cm-ticker-label">
+                        <span class="cm-alert-dot"></span>
+                        <span>灾害动态</span>
+                    </div>
+                    <div class="cm-ticker-viewport">
+                        <div class="cm-ticker-track">
+                            <span v-for="n in tickerNotices" :key="'a-' + n.id" class="cm-ticker-item">
+                                {{ n.text }}
+                            </span>
+                            <span v-for="n in tickerNotices" :key="'b-' + n.id" class="cm-ticker-item" aria-hidden="true">
+                                {{ n.text }}
+                            </span>
+                        </div>
+                    </div>
+                </section>
+            </section>
+
+            <!-- 右侧面板：灾害风险概况 + 路网韧性概况 + 数字人助手 -->
+            <aside class="cm-col cm-col-right">
+                <CommandCard title="灾害风险概况" card-class="cm-card-risk">
+                    <template #extra>
+                        <NTag size="small" round :bordered="false" type="warning">桥隧受损</NTag>
+                    </template>
+
+                    <div class="cm-risk-summary">
+                        <EChart class="cm-risk-pie" :option="damageOption" />
+                        <div class="cm-risk-legend">
+                            <div v-for="item in dashboard.damageDistribution" :key="item.name" class="cm-risk-legend-row">
+                                <i :style="{ background: damageColors[item.name] }"></i>
+                                <span>{{ item.name }}（{{ damageRanges[item.name] }}）</span>
+                                <strong>{{ item.value }}处</strong>
+                            </div>
+                        </div>
+                    </div>
+
+                    <NScrollbar class="cm-scroll-list">
+                        <div
+                            v-for="asset in dashboard.damageResults"
+                            :key="asset.assetId"
+                            class="cm-damage-row"
+                            :title="asset.evaluatedAt ? `最近评估：${asset.evaluatedAt}` : '暂无评估结果'"
+                        >
+                            <strong>{{ asset.assetName }}</strong>
+                            <span class="cm-damage-score">
+                                {{ asset.damageProbability == null ? '—' : `${Number(asset.damageProbability).toFixed(1)}%` }}
+                            </span>
+                            <NTag
+                                size="small"
+                                :bordered="true"
+                                :color="{
+                                    color: 'rgba(8, 24, 46, 0.85)',
+                                    borderColor: damageColors[asset.damageLevel] || '#526f84',
+                                    textColor: damageColors[asset.damageLevel] || '#84a7c6'
+                                }"
+                            >
+                                {{ asset.damageLevel || '暂无' }}
+                            </NTag>
+                        </div>
+                        <p v-if="!dashboard.damageResults?.length" class="cm-empty-tip">暂无桥隧设施</p>
+                    </NScrollbar>
+                </CommandCard>
+
+                <CommandCard title="路网韧性概况" card-class="cm-card-resilience">
+                    <template #extra>
+                        <NButton v-if="selectedRegion" size="tiny" secondary type="info" @click="showOverall">
+                            查看总体
+                        </NButton>
+                        <NTag size="small" round :bordered="false" type="info">
+                            {{ selectedRegion ? selectedRegion.regionName : '重庆市总体' }}
+                        </NTag>
+                    </template>
+
+                    <div class="cm-radar-wrap">
+                        <EChart class="cm-radar-chart" :option="resilienceRadarOption" />
+                    </div>
+                </CommandCard>
+
+                <CommandCard title="数字人助手" card-class="cm-card-assistant">
+                    <template #extra>
+                        <NTag size="small" round :bordered="false" type="success">● 在线</NTag>
+                    </template>
+
+                    <div v-if="!assistantStageCollapsed" class="cm-assistant-stage">
+                        <div class="cm-assistant-avatar">韧安助手</div>
+                        <div class="cm-assistant-bubble">您好，我可以介绍平台功能和评估模块，并协助查询桥隧与路网韧性数据。</div>
+                    </div>
+
+                    <div class="cm-chat-box">
+                        <button
+                            type="button"
+                            class="cm-chat-toggle"
+                            @click="assistantStageCollapsed = !assistantStageCollapsed"
+                        >
+                            {{ assistantStageCollapsed ? '展开形象' : '收起形象' }}
+                        </button>
+                        <NScrollbar ref="chatScrollRef" class="cm-chat-scroll">
+                            <div
+                                v-for="(m, i) in chat"
+                                :key="i"
+                                class="cm-chat-msg"
+                                :class="m.role === 'assistant' ? 'is-assistant' : 'is-user'"
+                            >
+                                {{ m.text }}
+                            </div>
+                        </NScrollbar>
+                    </div>
+
+                    <div class="cm-prompt-row">
+                        <button type="button" class="cm-prompt-btn" @click="ask('platform', '平台有哪些功能？')">平台有哪些功能？</button>
+                        <button type="button" class="cm-prompt-btn" @click="ask('map', '地图颜色代表什么？')">地图颜色代表什么？</button>
+                        <button type="button" class="cm-prompt-btn" @click="ask('heavy', '如何进行重车评估？')">如何进行重车评估？</button>
+                    </div>
+
+                    <form class="cm-chat-input-row" @submit.prevent="ask('', message)">
+                        <NInput
+                            v-model:value="message"
+                            size="small"
+                            :disabled="assistantBusy"
+                            placeholder="请输入您想了解的问题"
+                        />
+                        <NButton attr-type="submit" size="small" type="primary" :loading="assistantBusy">
+                            发送
+                        </NButton>
+                    </form>
+                </CommandCard>
+            </aside>
+        </main>
+    </ScreenShell>
 </template>
