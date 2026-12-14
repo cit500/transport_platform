@@ -13,10 +13,10 @@
 
 ```
 src/
-  views/                  页面：HomeView / DisasterView / HeavyView / ResilienceView / DataManagementView
-  components/             TransportMap（全站唯一地图组件）、PlatformHeader、EChart、disaster/（灾害子面板）
-  services/api.js         统一 fetch 封装
-  stores/platform.js      Pinia 状态（含地图数据缓存）
+  views/                  页面：LoginView / HomeView / DisasterView / HeavyView / ResilienceView / DataManagementView
+  components/             TransportMap（全站唯一地图组件）、PlatformHeader、EChart、login/（登录面板及资源）、disaster/（灾害子面板）
+  services/api.js         统一 fetch 封装（携带同源 Cookie 与 401 全局过期处理）
+  stores/                 Pinia 状态（platform 平台数据缓存、auth 登录会话）
   config/map.js           地图配置（VITE_BIGEMAP_* 环境变量）
 backend/src/main/java/com/plantplatform/
   controller/             只解析入参、调服务、返回 JSON，不含业务逻辑
@@ -58,7 +58,7 @@ tools/data-export/        路网离线导出（Python）
 | 泥石流 | 参数化简化模型（推理公式 + 曼宁公式 + 加权强度指标），θ/β 标注“待标定”；专业模型集成中，`threshold_reached` 是判定不是概率，前端不得渲染百分比 |
 | 地震 | 易损性曲线为冻结研究库参数，未按桥型/年代/场地细分；隧道 IM 语义待明确 |
 | 大模型取数 | 自评置信度普遍偏低，仅供参考，不可当实测值；模型 ID 会随服务商下线，切换前需实测 |
-| 平台能力 | 无登录鉴权、无异步任务、无成果导出——合同待办，不是设计取舍 |
+| 平台能力 | 异步任务调度、成果导出、Python 协同服务尚待接入（合同待办）；登录鉴权已实现初版（全员管理员、默认免校验直登，`PLANT_AUTH_ALLOW_ANY=false` 可切换密码校验） |
 
 ## 6. Git 与发布
 

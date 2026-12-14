@@ -6,7 +6,13 @@
 
 - **泥石流专业模型集成**：方案与六项决策见 [debris-flow.md](docs/modules/debris-flow.md)；本机 Python 服务已跑通，尚未接入平台。
 - **路网韧性**：演示实现，见 [resilience.md](docs/modules/resilience.md)。
-- **合同待办**：登录鉴权、异步任务调度、成果标准化导出、Python 协同服务。
+- **合同待办**：异步任务调度、成果标准化导出、Python 协同服务（登录鉴权初版已于 2026-12-14 接入）。
+
+## 2026-12-14 · 登录页面与前后端鉴权接入
+
+- **登录界面与组件复用**：将重庆日夜双模登录组件接入 `src/components/login/` 与 `LoginView.vue`，保留重庆实景背景、日夜切换、三项业务气泡弹窗、记住账号、密码显隐与动态波浪；支持初版空账密/任意账密一键直登首页。
+- **后端会话鉴权**：新增 `AuthProperties`、`AuthService`、`AuthInterceptor`、`WebMvcConfig` 与 `AuthController`（`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`），基于 `HttpOnly` Cookie（兼容 Bearer Token）保护全量 `/api/**` 业务与管理接口，全员统一 `ADMIN` 角色并支持空闲/绝对过期失效。
+- **前端路由守卫与退出联动**：新增 `useAuthStore`、`/login` 公开路由与 `router.beforeEach` 全局守卫，未登录自动重定向登录页并保留回跳目标，刷新自动恢复会话，401 会话过期统一清理缓存跳转登录；`PlatformHeader.vue` 展示当前用户名并新增「退出登录」。
 
 ## 2026-12-14 · 灾害交互新版、重车保通绕行与首页补参图例
 

@@ -8,7 +8,7 @@ export const usePlatformStore = defineStore('platform', () => {
     const dashboard = reactive(EMPTY_DASHBOARD());
     const mapData = reactive({ regions: null, roads: null, assets: null });
     const vehicles = ref([{
-        id: 'default', profileName: '默认100吨重型运输车', grossWeightTon: 100,
+        id: 'default', profileName: '默认40吨重型运输车', grossWeightTon: 40,
         vehicleLengthM: 18, vehicleWidthM: 3.2, vehicleHeightM: 4.5,
         axleCount: 6, plannedSpeedKmh: 30, isDefault: true
     }]);
@@ -51,7 +51,18 @@ export const usePlatformStore = defineStore('platform', () => {
         recentTasks[type] = [task, ...recentTasks[type].filter((item) => item.id !== task.id)].slice(0, 10);
     }
 
-    return { dashboard, mapData, vehicles, assets, loading, backendOnline, lastError, recentTasks, defaultVehicle, loadDashboard, loadMap, loadCatalogs, rememberTask };
+    function resetCache() {
+        Object.assign(dashboard, EMPTY_DASHBOARD());
+        mapData.regions = null;
+        mapData.roads = null;
+        mapData.assets = null;
+        assets.value = [];
+        recentTasks.disaster = [];
+        recentTasks.resilience = [];
+        lastError.value = '';
+    }
+
+    return { dashboard, mapData, vehicles, assets, loading, backendOnline, lastError, recentTasks, defaultVehicle, loadDashboard, loadMap, loadCatalogs, rememberTask, resetCache };
 });
 
 export const useUiStore = defineStore('ui', () => {

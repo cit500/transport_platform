@@ -55,3 +55,13 @@ app:
       vehicle-width-m: ${PLANT_HEAVY_BASELINE_WIDTH_M:3.2}
       vehicle-height-m: ${PLANT_HEAVY_BASELINE_HEIGHT_M:4.5}
       planned-speed-kmh: ${PLANT_HEAVY_BASELINE_SPEED_KMH:30}
+  auth:
+    # 初版开放登录：true 时无论是否输入账号或密码均可直接登录；切换严格校验时置为 false 并通过环境变量设置管理员密码
+    allow-any-login: ${PLANT_AUTH_ALLOW_ANY:true}
+    default-username: ${PLANT_AUTH_DEFAULT_USERNAME:admin}
+    default-display-name: ${PLANT_AUTH_DEFAULT_DISPLAY_NAME:平台管理员}
+    admin-password: ${PLANT_AUTH_ADMIN_PASSWORD:admin123}
+    session-timeout-minutes: ${PLANT_AUTH_SESSION_TIMEOUT_MINUTES:480}
+    max-session-hours: ${PLANT_AUTH_MAX_SESSION_HOURS:24}
+    cookie-name: ${PLANT_AUTH_COOKIE_NAME:PLANT_SESSION}
+    cookie-secure: ${PLANT_AUTH_COOKIE_SECURE:false}

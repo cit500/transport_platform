@@ -25,7 +25,8 @@
 | 重车通行 | 部分实现 | 路径规划为真实 Dijkstra（`POST /api/heavy/plan`，支持 `disabledAssetIds` 保通绕行）；单设施与一键批量通行采用确定性限载限界规则（`RULE_CHECK_V1`）+ 人工复核调整。见 [heavy-route.md](docs/modules/heavy-route.md) |
 | 路网韧性 | 演示 | 硬编码常量，未接研究方法。见 [resilience.md](docs/modules/resilience.md) |
 | 数字人助手 | 可用 | 智谱 `glm-4-flash-250414`（2026-11-20 起） |
-| 登录鉴权 / 异步任务 / 成果导出 / Python 协同 | 未实现 | 合同待办 |
+| 登录鉴权 | 已实现（初版） | 基于重庆实景登录页（支持日夜切换、记住账号、密码显隐、业务浮标说明）接入 Vue Router 全局守卫与后端拦截器鉴权；初版默认 `app.auth.allow-any-login=true` 免密直登，全员均为管理员（`ADMIN`） |
+| 异步任务 / 成果导出 / Python 协同 | 未实现 | 合同待办 |
 
 基础数据查询、桥隧维护以及分析输入和结果的持久化已接入 MySQL。行政区与路网在业务界面中只读，桥隧设施可维护；首页按设施或区域读取最近一次成功分析结果。数字人形象由 CSS 绘制，对话以文本交互为主。
 
@@ -153,7 +154,7 @@ mvn -f backend/pom.xml clean package
 
 前端开发和生产配置分别使用 `.env.development` / `.env.production`，私有覆盖文件可用 `.env.development.local` / `.env.production.local`。这些环境文件均被 Git 忽略，需自行准备；生产构建会把 VITE_ 配置写入静态资源，不能用于存放大模型密钥或数据库密码。地图地址、令牌和图层 ID 需与对应环境的 Bigemap 服务一致，修改后重新构建。
 云端采用单机部署：Nginx 托管页面并代理服务，systemd 管理后端，MySQL 保存业务数据，Docker 运行 Bigemap。详细安装、数据库迁移、配置和运维步骤见 [部署说明](DEPLOYMENT.md)。
-当前代码未提供登录鉴权；管理页面包含数据修改与删除，公网运行时应通过部署层限制访问。数据库与地图管理凭据不应提交到 Git，业务数据和地图数据需单独备份。
+当前后端已启用 `AuthInterceptor` 会话鉴权（`/api/auth/*` 除外，其余 `/api/**` 均需登录）：初版默认开启 `PLANT_AUTH_ALLOW_ANY=true`，账号密码留空或填任意值均可直接作为管理员进入；公网正式环境建议将 `PLANT_AUTH_ALLOW_ANY=false` 并通过环境变量 `PLANT_AUTH_ADMIN_PASSWORD` 设置强密码（HTTPS 下建议开启 `PLANT_AUTH_COOKIE_SECURE=true`）。数据库与地图管理凭据不应提交到 Git，业务数据和地图数据需单独备份。
 
 ## 项目目录
 

@@ -1,5 +1,22 @@
 # 接口说明
 
+## 身份认证与会话
+
+除 `/api/auth/login`、`/api/auth/logout`、`/api/auth/me` 与 `OPTIONS` 预检请求外，**所有 `/api/**` 接口均受 `AuthInterceptor` 保护**；未登录或会话过期返回 HTTP `401`（`{"message":"未登录或会话已过期，请先登录"}`），角色校验不通过返回 HTTP `403`。当前版本全员统一为 `ADMIN` 角色（`permissions: ["ALL"]`），不做角色分级。
+
+- `POST /api/auth/login`：
+  - 请求体（可选 JSON）：`{"username":"","password":""}`。
+  - 初版体验模式（`app.auth.allow-any-login=true`，默认开启）：无论是否填写账号或密码，点击登录均通过；账号留空时默认登录为 `admin`（显示名 `平台管理员`），输入自定义账号则以该账号建立管理员会话。
+  - 严格校验模式（`app.auth.allow-any-login=false`）：需匹配 `app.auth.default-username` 与 `app.auth.admin-password`，失败返回 `401`。
+  - 响应 `200`：写入 `HttpOnly; Path=/; SameSite=Lax` 的 `PLANT_SESSION` Cookie，并返回 `{"user":{"id","username","displayName","role":"ADMIN","permissions":["ALL"]},"expiresAt","allowAnyLogin"}`。
+- `GET /api/auth/me`：
+  - 支持 Cookie `PLANT_SESSION` 或请求头 `Authorization: Bearer <token>`。
+  - 会话有效时滑动续期并返回 `200`（结构同上）；未登录或空闲/绝对超期返回 `401`。
+- `POST /api/auth/logout`：
+  - 注销当前令牌、下发 `Max-Age=0` 清空 Cookie，返回 `204 No Content`。
+
+会话与策略通过 `application.yml` 中 `app.auth.*`（或环境变量 `PLANT_AUTH_ALLOW_ANY`、`PLANT_AUTH_ADMIN_PASSWORD`、`PLANT_AUTH_SESSION_TIMEOUT_MINUTES`、`PLANT_AUTH_MAX_SESSION_HOURS`、`PLANT_AUTH_COOKIE_SECURE`）配置，默认空闲超时 480 分钟、最大生命周期 24 小时。
+
 ## 基础路径规划
 
 `POST /api/heavy/plan`：输入起终点经纬度，从完整数据库路网按双向简化 Dijkstra 计算距离最短路径，返回实际道路几何、总里程、途经边数及沿线桥隧去重清单。该接口只读，不执行车辆通行评估或保存任务。字段和验证范围见 [路径规划说明](modules/heavy-route.md)。
