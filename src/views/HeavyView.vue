@@ -120,36 +120,38 @@ const endpoints = computed(() => ['origin', 'destination'].filter(validPoint).ma
 })));
 const canPlan = computed(() => validPoint('origin') && validPoint('destination'));
 function addLog(text) { logs.value.unshift({ id: Date.now() + Math.random(), time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), text }); logs.value = logs.value.slice(0, 30); }
-function redrawRoutes() {
-    if (!result.value?.reachable) { mapRef.value?.drawRoutes([]); return; }
-    if (continuityResult.value?.reachable) {
-        mapRef.value?.drawRoutes([
-            ...(result.value.segments || []).map(segment => ({
-                points: segment.points,
-                style: { color: '#ff7b54', weight: 4, dashArray: '7 6', opacity: .88 }
-            })),
+const routePaths = computed(() => {
+    const segs = result.value?.segments || [];
+    if (!result.value?.reachable || !segs.length) return [];
+    if (continuityResult.value?.reachable && (continuityResult.value.segments || []).length) {
+        return [
+            ...segs.flatMap(segment => [
+                { points: segment.points, style: { color: '#0b192c', weight: 6, opacity: .55, lineCap: 'round', lineJoin: 'round' } },
+                { points: segment.points, style: { color: '#ff7b54', weight: 3.5, dashArray: '8 6', opacity: .92, lineCap: 'round', lineJoin: 'round' } }
+            ]),
             ...(continuityResult.value.segments || []).flatMap(segment => [
-                { points: segment.points, style: { color: '#021323', weight: 9, opacity: .9 } },
-                { points: segment.points, style: { color: '#35da87', weight: 5, opacity: 1 } }
+                { points: segment.points, style: { color: '#04182b', weight: 10, opacity: .92, lineCap: 'round', lineJoin: 'round' } },
+                { points: segment.points, style: { color: '#22c55e', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' } }
             ])
-        ]);
-        return;
+        ];
     }
-    mapRef.value?.drawRoutes((result.value.segments || []).flatMap(segment => [
-        { points: segment.points, style: { color: '#021323', weight: 9, opacity: .9 } },
-        { points: segment.points, style: { color: '#45e4ff', weight: 5, opacity: 1 } }
-    ]));
-}
+    return segs.flatMap(segment => [
+        { points: segment.points, style: { color: '#04182b', weight: 10, opacity: .92, lineCap: 'round', lineJoin: 'round' } },
+        { points: segment.points, style: { color: '#00d4ff', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' } }
+    ]);
+});
+const zeroRouteNotice = computed(() =>
+    result.value && (!result.value.reachable || result.value.status === 'SAME_NODE') ? result.value.message : ''
+);
 function clearContinuityPlan() {
     continuityResult.value = null;
     continuityAvoidedAssets.value = [];
     continuityNotice.value = '';
-    redrawRoutes();
 }
 function clearResult() {
     result.value=null; error.value=''; selectedAsset.value=null; cardAssetId.value=null; detailAssetId.value=null; statusFilter.value='ALL';
     continuityResult.value=null; continuityAvoidedAssets.value=[]; continuityNotice.value='';
-    assessmentDialogOpen.value=false; mapRef.value?.drawRoutes([]);
+    assessmentDialogOpen.value=false;
 }
 watch(() => Object.values(form), clearResult, { flush: 'sync' });
 function togglePick(target) { if (!loading.value) pickMode.value = pickMode.value === target ? '' : target; }
@@ -236,7 +238,6 @@ async function run() {
             } catch(e) { assessments.value={}; addLog('旧评估结果未能核对，沿线设施需重新评估：'+e.message); }
         }
         result.value=planned;
-        redrawRoutes();
         if (result.value.status === 'SAME_NODE') mapRef.value?.focus(result.value.origin.node.latitude, result.value.origin.node.longitude, 13);
         addLog(result.value.message + '；服务端 ' + format(result.value.timings.totalMs, 1) + ' ms');
     } catch (e) { error.value = e.message; addLog('规划失败：' + e.message); }
@@ -276,7 +277,6 @@ async function runBatchAssess() {
         continuityResult.value = null;
         continuityAvoidedAssets.value = [];
         continuityNotice.value = '';
-        redrawRoutes();
         addLog(`一键批量评估完成（${res.count || 0} 处）：可通行 ${counts.PASS}、条件通行 ${counts.CONDITIONAL}、禁止通行 ${counts.BLOCKED}、待核查 ${counts.PENDING_DATA}。`);
     } catch (e) {
         addLog('批量评估失败：' + e.message);
@@ -295,7 +295,6 @@ async function runContinuityPlan() {
         continuityNotice.value = hasUnevaluated
             ? '沿线尚有未评估桥隧，请先执行「一键批量评估」完成判定。'
             : '当前最短路径沿线无禁止通行或条件通行设施，原路径即可通行，无需绕行。';
-        redrawRoutes();
         addLog(continuityNotice.value);
         return;
     }
@@ -310,7 +309,6 @@ async function runContinuityPlan() {
         });
         continuityAvoidedAssets.value = avoided;
         continuityResult.value = planned;
-        redrawRoutes();
         if (planned.reachable) {
             const delta = Number(planned.distanceKm) - Number(result.value.distanceKm);
             continuityNotice.value = `已避开 ${avoided.length} 处不可通行设施，绕行里程 ${format(planned.distanceKm, 3)} km（+${format(delta, 3)} km）。`;
@@ -419,11 +417,12 @@ onMounted(() => { loadMap(); autoFitBottomPanel(); });
     </aside>
     <section ref="centerCol" class="heavy-center-column route-center">
       <section class="heavy-map-panel">
-        <TransportMap ref="mapRef" :roads="mapData.roads" :regions="mapData.regions" :assets="routeAssets" :route-endpoints="endpoints" :pick-mode="pickMode" :selected-asset-id="selectedAsset" :interactive-regions="false" :outline-regions="true" :show-region-labels="false" :region-indicator="''" :default-layer-visibility="{regions:false,roads:true,assets:true}" :center="[30.2,107.5]" :zoom="8" @map-click="onMapClick" @asset-click="focusAsset" />
-        <div v-if="pickMode || mapError" class="cm-map-top">
+        <TransportMap ref="mapRef" :roads="mapData.roads" :regions="mapData.regions" :assets="routeAssets" :routes="routePaths" :route-endpoints="endpoints" :pick-mode="pickMode" :selected-asset-id="selectedAsset" :interactive-regions="false" :outline-regions="true" :show-region-labels="false" :region-indicator="''" :default-layer-visibility="{regions:false,roads:true,assets:true}" :center="[30.2,107.5]" :zoom="8" @map-click="onMapClick" @asset-click="focusAsset" />
+        <div v-if="pickMode || mapError || zeroRouteNotice" class="cm-map-top">
           <div class="cm-map-top-center">
             <div v-if="pickMode" class="route-pick-banner" role="status">点击地图选择{{ pickMode==='origin'?'起点':'终点' }}<button @click="pickMode=''">取消</button></div>
             <div v-if="mapError" class="route-map-error">{{ mapError }} <button @click="loadMap">重试</button></div>
+            <div v-if="zeroRouteNotice" class="route-map-error" role="status">{{ zeroRouteNotice }}</div>
           </div>
         </div>
         <div class="cm-map-bottom-left">
@@ -464,6 +463,10 @@ onMounted(() => { loadMap(); autoFitBottomPanel(); });
           <article><span>算法求解耗时</span><strong>{{ format(result?.timings.solveMs,2) }}<small> ms</small></strong></article>
         </div>
         <div v-if="result" class="route-snap-summary"><span>起点 → 节点 #{{ result.origin.node.id }} · 匹配距离 {{ format(result.origin.snapDistanceM,1) }} m</span><span>终点 → 节点 #{{ result.destination.node.id }} · 匹配距离 {{ format(result.destination.snapDistanceM,1) }} m</span></div>
+        <div v-if="zeroRouteNotice" class="route-continuity-summary is-unreachable">
+          <strong>当前未形成路网最短路径</strong>
+          <p>{{ zeroRouteNotice }}</p>
+        </div>
         <div v-if="continuityResult" class="route-continuity-summary" :class="{ 'is-unreachable': !continuityResult.reachable }">
           <template v-if="continuityResult.reachable">
             <strong>保通绕行路径已生成 · {{ format(continuityResult.distanceKm, 3) }} km（里程增量 +{{ format(continuityDeltaKm, 3) }} km）</strong>

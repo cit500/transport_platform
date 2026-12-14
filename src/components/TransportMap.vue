@@ -12,6 +12,7 @@ const props = defineProps({
     roadResults: { type: Array, default: () => [] },
     epicenter: { type: Object, default: null },
     pickMode: { type: String, default: '' },
+    routes: { type: Array, default: () => [] },
     routeEndpoints: { type: Array, default: () => [] },
     selectedAssetId: { type: [Number, String], default: null },
     interactiveRegions: { type: Boolean, default: true },
@@ -39,6 +40,9 @@ let roadLayer;
 let assetLayer;
 let routeLayer;
 let endpointLayer;
+let routeSvgRenderer;
+let endpointSvgRenderer;
+let fitRouteFrame = null;
 let routesVisible = true;
 let resizeObserver;
 let epicenterLayer;
@@ -292,11 +296,16 @@ onMounted(() => {
     }
     assetLayer = L.layerGroup();
     if (layerVisibility.assets) assetLayer.addTo(map);
-    routeLayer = L.layerGroup().addTo(map);
+    map.createPane('endpointPane');
+    map.getPane('endpointPane').style.zIndex = 445;
+    endpointSvgRenderer = L.svg({ pane: 'endpointPane', padding: 0.5 });
     map.createPane('routePane');
-    map.getPane('routePane').style.zIndex = 450;
+    map.getPane('routePane').style.zIndex = 460;
     map.getPane('routePane').style.pointerEvents = 'none';
+    routeSvgRenderer = L.svg({ pane: 'routePane', padding: 0.5 });
+    routeLayer = L.layerGroup().addTo(map);
     renderRouteEndpoints();
+    if (props.routes.length) drawRoutes(props.routes);
     renderRegions(); renderRoads(); renderAssets(); renderEpicenter();
     map.on('click', (event) => emit('map-click', { latitude: event.latlng.lat, longitude: event.latlng.lng }));
     map.on('zoomend moveend', refreshRegionLabels);
@@ -309,7 +318,7 @@ onMounted(() => {
     resizeObserver = new ResizeObserver(() => map?.invalidateSize({ pan: false }));
     resizeObserver.observe(element.value);
 });
-onBeforeUnmount(() => { resizeObserver?.disconnect(); map?.remove(); map = null; });
+onBeforeUnmount(() => { cancelAnimationFrame(fitRouteFrame); resizeObserver?.disconnect(); map?.remove(); map = null; });
 watch(() => props.regions, renderRegions, { deep: true });
 watch(() => props.regionDetails, renderRegions, { deep: true });
 watch(() => props.showRegionLabels, renderRegions);
@@ -318,6 +327,7 @@ watch(() => [props.roads, props.roadResults], renderRoads, { deep: true });
 watch(() => props.assets, renderAssets, { deep: true });
 watch(() => props.selectedAssetId, renderAssets, { deep: true });
 watch(() => props.epicenter, renderEpicenter, { deep: true });
+watch(() => props.routes, (paths) => drawRoutes(paths), { deep: true });
 watch(() => props.routeEndpoints, renderRouteEndpoints, { deep: true });
 watch(() => props.pickMode, (mode) => {
     element.value?.classList.toggle('is-picking', Boolean(mode));
@@ -332,25 +342,49 @@ function setBase(type) {
 }
 function drawRoutes(paths = []) {
     if (!map || !routeLayer) return;
+    cancelAnimationFrame(fitRouteFrame);
     routeLayer.clearLayers();
-    paths.forEach((item) => L.polyline(item.points, { pane: 'routePane', interactive: false, ...item.style }).addTo(routeLayer));
-    if (!routesVisible) routeLayer.remove();
-    const points = paths.flatMap((item) => item.points || []);
-    if (points.length) map.fitBounds(L.latLngBounds(points), { padding: [48, 48], maxZoom: 13 });
+    if (routesVisible) {
+        if (!map.hasLayer(routeLayer)) routeLayer.addTo(map);
+    } else if (map.hasLayer(routeLayer)) {
+        map.removeLayer(routeLayer);
+    }
+    const list = Array.isArray(paths) ? paths : [];
+    list.forEach((item) => {
+        if (Array.isArray(item?.points) && item.points.length >= 2) {
+            L.polyline(item.points, { pane: 'routePane', renderer: routeSvgRenderer, interactive: false, ...item.style }).addTo(routeLayer);
+        }
+    });
+    const points = list.flatMap((item) => item?.points || []);
+    if (points.length) {
+        fitRouteFrame = requestAnimationFrame(() => {
+            if (!map) return;
+            map.invalidateSize({ pan: false });
+            map.fitBounds(L.latLngBounds(points), { padding: [54, 54], maxZoom: 13 });
+        });
+    }
 }
 function renderRouteEndpoints() {
     if (!map) return;
     endpointLayer?.remove();
     endpointLayer = L.layerGroup().addTo(map);
     props.routeEndpoints.forEach((point) => {
-        const color = point.role === 'origin' ? '#45e4ff' : '#f6c85f';
-        L.circleMarker([point.latitude, point.longitude], { radius: 7, color: '#fff', weight: 2,
-            fillColor: color, fillOpacity: 1 }).addTo(endpointLayer).bindTooltip(point.role === 'origin' ? '输入起点' : '输入终点');
+        const pinColor = point.role === 'origin' ? '#0ea5e9' : '#f59e0b';
+        const hintColor = point.role === 'origin' ? '#60a5fa' : '#f59e0b';
+        L.circleMarker([point.latitude, point.longitude], {
+            pane: 'endpointPane', renderer: endpointSvgRenderer,
+            radius: 7, color: '#fff', weight: 2, fillColor: pinColor, fillOpacity: 1
+        }).addTo(endpointLayer).bindTooltip(point.role === 'origin' ? '输入起点' : '输入终点');
         if (point.node) {
             const node = [point.node.latitude, point.node.longitude];
-            L.polyline([[point.latitude, point.longitude], node], { color, weight: 2, dashArray: '5 6', interactive: false }).addTo(endpointLayer);
-            L.circleMarker(node, { radius: 5, color, weight: 2, fillColor: '#03101e', fillOpacity: 1 })
-                .addTo(endpointLayer).bindTooltip('匹配节点 #' + point.node.id);
+            L.polyline([[point.latitude, point.longitude], node], {
+                pane: 'endpointPane', renderer: endpointSvgRenderer,
+                color: hintColor, weight: 2, dashArray: '4 6', opacity: 0.72, interactive: false
+            }).addTo(endpointLayer);
+            L.circleMarker(node, {
+                pane: 'endpointPane', renderer: endpointSvgRenderer,
+                radius: 5, color: hintColor, weight: 2, fillColor: '#03101e', fillOpacity: 1
+            }).addTo(endpointLayer).bindTooltip('匹配节点 #' + point.node.id);
         }
     });
 }
