@@ -402,3 +402,16 @@ src/styles/disaster.css                            深色科技风样式
 2. 隧道 IM 语义（`TARGET_INPUT_PGA` 与自由场 PGA）仍未打通，见第 11 节缺口 3。
 3. 泥石流强度合成仍只用 3 个数值输入，前期降雨等字段未参与计算，见第 11 节缺口 2。
 4. 保存后的历史结果查看入口在数据管理页（分析任务菜单），灾害页不再提供恢复下拉。
+
+---
+
+## 14. 2026-12-14 交互改版
+
+- **地图默认全显在役桥隧**：移除旧版「从数据库添加 / 地图点选添加 / 移出」流程，地图始终展示 `bootstrap.assets` 全部在役桥隧；未评估呈 `PENDING_DATA` 灰，已评估按通行状态着色，选中项高亮。
+- **左侧清单自动刷新 + 球面距离排序**：桥梁/隧道评估面板自动加载全部在役设施，前端按 Haversine 球面距离（km）由近到远实时排序；面板顶部提供「批量评估」与进度计数 `已评 X / Y`，每行末尾提供「评估」按钮。
+- **统一弹窗与浮卡交互**：
+  - 单击地图图标或清单条目柔和聚焦地图、联动底栏易损性曲线并弹出轻量浮卡 `MapAssetCard.vue`（副标题显示距灾害源距离与状态，提供【详情】与【评估】按钮）。
+  - 详情弹窗统一为 `src/components/AssetDetailModal.vue`（替代原 `AssetInfoModal` 与旧 `AssetDetailModal`）。
+  - 单设施评估弹出 `src/components/disaster/DisasterEvaluateModal.vue`（展示设施档案、当前灾害参数与模型、评估结果及 DS0–DS4 分布，不支持人工改判）。
+- **累积结果与参数变更清草稿**：前端按 `assetId` 累积合并单设施与批量评估草稿；灾害源坐标、模式、PGA/地震动、泥石流参数或「参考模型」开关变化时自动清空对应旧草稿。
+- **后端补充字段**：`DisasterService.bootstrap()` 与 `assessAssets()` 补充 `assetCode`，`assessAssets()` 同时计算并输出每处设施的 `distanceKm`。

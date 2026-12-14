@@ -1,10 +1,10 @@
-# 基础路径规划与重车判定（2026-12-07 更新）
+# 基础路径规划与重车判定（2026-12-14 更新）
 
 ## 本期实现
 
-重车页面 `/heavy` 改为基础路径规划工作台。左侧三个面板依次为路径规划、沿线桥梁和沿线隧道；地图沿用背景路网，独立叠加实际路径折线。点击地图设施图标或左侧清单可定位高亮并弹出轻量浮卡（提供【详情】与【通行评估】入口，详情弹窗与灾害页统一）。底部支持拖动调整高度及“路径方案信息 / 路网与计算状态 / 评估日志”三个页签。路径统计展示总里程、经过边数、节点数、桥隧数量和算法耗时，不受清单状态筛选影响。
+重车页面 `/heavy` 改为基础路径规划与保通绕行工作台。左侧三个面板依次为路径规划、沿线桥梁和沿线隧道；地图沿用背景路网，支持同屏对比绘制原最短路径与保通绕行路径。点击地图设施图标或左侧清单可定位高亮并弹出轻量浮卡（提供【详情】与【通行评估】入口，详情弹窗与灾害页统一）。底部支持拖动调整高度及“路径方案信息 / 路网与计算状态 / 评估日志”三个页签。路径统计展示总里程、经过边数、节点数、桥隧数量、算法耗时及保通绕行里程增量，不受清单状态筛选影响。
 
-右侧三个面板依次为重车任务配置、沿线桥隧判定、执行保通路径规划。车辆参数在居中弹窗编辑，支持保存、另存方案，方案保存在浏览器 localStorage，键为 `plant.heavy.vehicle-profiles.v1`。每次单设施评估接收当前车辆参数，并在保存评估时将车辆快照写入数据库。车辆参数尚未参与最短路径筛选。非法参数与存储失败会明确提示。未评估设施显示待核查，右侧状态筛选作用于左侧两类清单。保通路径重算留待后续迭代。
+右侧三个面板依次为重车任务配置、沿线桥隧判定、执行保通路径规划。车辆参数在居中弹窗编辑，支持保存、另存方案，方案保存在浏览器 localStorage，键为 `plant.heavy.vehicle-profiles.v1`（默认 40t 重型运输车）。沿线桥隧支持右侧面板「一键批量评估」或单设施弹窗逐个判定，结果均实时更新清单、地图着色与统计。存在 `BLOCKED`（含人工调整为禁止通行）设施时，可点击「执行保通路径规划」以禁行设施关联边作为禁用边集重算绕行保通路线。
 
 地图模式与叠加图层通过 `MapLayerControl` 组件复用灾害页交互。重车页分别控制行政边界、区县名称、规划路线（“路网”）、背景路网和沿线桥隧；区县名称不依赖边界开关。点击设施仅平移并最多轻微放大一级，已有较大缩放不再继续放大。地图与底栏高度控制共用 `useMapPanelResize`，支持指针拖动与方向键调整，并清理页面卸载时的监听。
 
@@ -21,7 +21,7 @@
 - 拓扑首次请求懒加载为不可变缓存。道路拓扑、节点坐标或边长更新后，当前阶段需重启后端刷新缓存。
 - 确定路径后，仅查询经过边的 GeoJSON 几何和桥隧绑定，不向前端传输全量节点用于求路。道路几何按行进方向组织，以分段折线绘制，避免跨段凭空连线。
 - 按路径边顺序提取 `asset_road_relation`，同一设施仅保留首次出现。无坐标但有绑定的设施仍列出，定位时使用首次经过绑定边的中间顶点。
-- `PathFinder.solve` 保留每次查询的禁用边集合扩展点；当前 API 不接收或执行人工禁行。
+- `PathFinder.solve` 接收禁行边集合；`RoadPlanService.plan()` 支持可选入参 `disabledAssetIds`，通过 `asset_road_relation` 查询禁行设施绑定的全部 `road_edge_id` 作为 `disabledEdgeIds` 传入求解器实现保通绕行。
 
 ## 接口
 
@@ -75,6 +75,7 @@
 | --- | --- |
 | `GET /heavy/assets/{id}/context` | 设施档案与 `assetVersion` 指纹 |
 | `POST /heavy/assets/{id}/assess` | 接收 `{scenarioId, vehicle}`，返回含确定性规则结论、解释、建议、参数快照及 `draftToken` 的只读草稿 |
+| `POST /heavy/assets/batch-assess` | 接收 `{scenarioId, vehicle, assetIds}`，批量执行确定性规则校核并持久化 `HEAVY_RULE` 结果（跳过停用设施） |
 | `POST /heavy/assessment-saves` | 接收 `{scenarioId, vehicle, draftToken, overrideStatus?, overrideReason?}`，保存结果并返回 `savedAssessmentId` |
 | `POST /heavy/assessment-saves` | 修改已保存记录时以 `savedAssessmentId` 替换 `draftToken`，追加历史并保存 `parentAssessmentId` |
 | `POST /heavy/assessment-validations` | 接收 `{scenarioId, vehicle, savedAssessmentIds}`，返回仍可复用的 `validAssessmentIds` |
