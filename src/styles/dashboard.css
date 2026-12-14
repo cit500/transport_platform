@@ -536,6 +536,12 @@ button { color: inherit; }
 .metric-gradient-legend i { width: 62px; height: 7px; border-radius: 999px; box-shadow: 0 0 9px rgba(91, 143, 249, .18); }
 .metric-gradient-legend i:first-of-type { background: linear-gradient(90deg, #ef6b75, #f6c85f); }
 .metric-gradient-legend i:last-of-type { background: linear-gradient(90deg, #f6c85f, #39c889); }
+.asset-status-legend { min-width: auto; gap: 12px; font-size: 11px; }
+.asset-status-legend .map-legend-item { gap: 6px; font-size: 11px; }
+.asset-status-legend .legend-pass { background: var(--v2-green); color: var(--v2-green); }
+.asset-status-legend .legend-conditional { background: var(--v2-orange); color: var(--v2-orange); }
+.asset-status-legend .legend-blocked { background: var(--v2-red); color: var(--v2-red); }
+.asset-status-legend .legend-pending { background: #728897; color: #728897; }
 
 /* ==================== 地质灾害动态滚动条 ==================== */
 /* 滚动条容器 */

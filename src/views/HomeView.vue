@@ -193,6 +193,12 @@ onMounted(async()=>{try{await Promise.all([platform.loadDashboard(),platform.loa
     <div class="map-caption"><span class="pulse-dot"></span><span>{{ selectedRegion?.regionName||'重庆市' }} · {{ baseLayer==='administrative' ? indicatorLabel : baseLayer==='satellite' ? '卫星地图' : '电子地图' }}</span></div>
     <div v-if="baseLayer==='administrative' && indicator" class="dynamic-map-legend metric-gradient-legend" :aria-label="`${indicatorLabel}连续颜色图例`"><span>低 0</span><i></i><span>50 中</span><i></i><span>100 高</span></div>
     <div v-else-if="baseLayer==='administrative'" class="map-district-hint">悬停区县查看详情 · 点击指标可为区划着色</div>
+    <div v-else-if="visibleLayers.assets" class="dynamic-map-legend asset-status-legend" aria-label="桥隧通行状态图例">
+      <span class="map-legend-item"><i class="legend-pass"></i>可通行</span>
+      <span class="map-legend-item"><i class="legend-conditional"></i>条件通行</span>
+      <span class="map-legend-item"><i class="legend-blocked"></i>禁止通行</span>
+      <span class="map-legend-item"><i class="legend-pending"></i>待核查</span>
+    </div>
   </section>
   <section class="geological-ticker"><div class="ticker-label"><span class="alert-pulse"></span>灾害动态</div><div class="ticker-viewport"><div class="ticker-track"><span v-for="n in dashboard.hazardNotices" :key="n.id" class="ticker-event">{{ n.regionName }} · {{ n.content }}</span></div></div></section>
 </section>
