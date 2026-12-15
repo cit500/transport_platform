@@ -3,6 +3,7 @@ import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'v
 import * as echarts from 'echarts/core';
 import { LineChart } from 'echarts/charts';
 import {
+    DataZoomComponent,
     GridComponent,
     LegendComponent,
     MarkLineComponent,
@@ -13,6 +14,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 
 echarts.use([
     LineChart,
+    DataZoomComponent,
     GridComponent,
     LegendComponent,
     MarkLineComponent,
@@ -35,12 +37,12 @@ let chart;
 let observer;
 
 const option = computed(() => {
-    const horizon = Math.max(30, Number(props.horizonDay || 180));
+    const defaultWindow = Math.max(30, Number(props.horizonDay || 180));
     const toPct = (v) => Math.round(Number(v || 0) * 1000) / 10;
 
     if (props.mode === 'asset' && props.assetCurve?.points?.length) {
         const pts = [...props.assetCurve.points].sort((a, b) => Number(a.day) - Number(b.day));
-        const maxDay = Math.max(horizon, Number(pts[pts.length - 1]?.day || horizon));
+        const maxDay = Math.max(defaultWindow, Number(pts[pts.length - 1]?.day || defaultWindow));
         const data = pts.map((p) => [Number(p.day), toPct(p.value)]);
 
         const assetMarkPoints = pts
@@ -51,7 +53,7 @@ const option = computed(() => {
                 symbol: 'circle',
                 symbolSize: 8,
                 itemStyle: {
-                    color: p.stage === '应急抢通' ? '#efd253' : '#35da87',
+                    color: p.stage === '应急抢通' ? '#ef4444' : '#16a34a',
                     borderColor: '#ffffff',
                     borderWidth: 1.5
                 },
@@ -60,7 +62,7 @@ const option = computed(() => {
                     distance: 7,
                     fontSize: 12,
                     fontWeight: 700,
-                    color: p.stage === '应急抢通' ? '#f6d55c' : '#35da87',
+                    color: p.stage === '应急抢通' ? '#ff7b7b' : '#35da87',
                     backgroundColor: 'rgba(4, 20, 38, 0.9)',
                     padding: [2, 6],
                     borderRadius: 4,
@@ -99,6 +101,18 @@ const option = computed(() => {
 
         return {
             grid: { left: 54, right: 24, top: 38, bottom: 38 },
+            dataZoom: [
+                {
+                    type: 'inside',
+                    xAxisIndex: 0,
+                    filterMode: 'none',
+                    startValue: 0,
+                    endValue: Math.min(defaultWindow, maxDay),
+                    zoomOnMouseWheel: true,
+                    moveOnMouseMove: true,
+                    moveOnMouseWheel: false
+                }
+            ],
             tooltip: {
                 trigger: 'axis',
                 backgroundColor: 'rgba(6, 22, 42, 0.94)',
@@ -119,7 +133,7 @@ const option = computed(() => {
                 type: 'value',
                 min: 0,
                 max: maxDay,
-                name: '恢复时间（天）',
+                name: '恢复时间（天，可拖拽/滚轮缩放）',
                 nameLocation: 'middle',
                 nameGap: 24,
                 nameTextStyle: { fontSize: 13, color: '#c4e0f2' },
@@ -163,9 +177,21 @@ const option = computed(() => {
 
     const rows = Array.isArray(props.timeline) ? [...props.timeline] : [];
     rows.sort((a, b) => Number(a.day || 0) - Number(b.day || 0));
-    if (rows.length && Number(rows[rows.length - 1].day) < horizon) {
-        rows.push({ ...rows[rows.length - 1], day: horizon });
+    const maxDataDay = rows.length ? Math.max(defaultWindow, Number(rows[rows.length - 1].day || defaultWindow)) : defaultWindow;
+    if (rows.length && Number(rows[rows.length - 1].day) < maxDataDay) {
+        rows.push({ ...rows[rows.length - 1], day: maxDataDay });
     }
+
+    // 自适应纵轴范围（根据实际曲线最低值向上下微留余量，避免集中在顶部 90~100% 时拉不开区分度）
+    let minVal = 90;
+    for (const r of rows) {
+        for (const k of ['f', 'n', 'd', 't']) {
+            if (r[k] != null) minVal = Math.min(minVal, toPct(r[k]));
+        }
+    }
+    const yMin = rows.length ? Math.max(0, Math.min(85, Math.floor((minVal - 4) / 5) * 5)) : 0;
+    const yMax = 100;
+    const cursorY = yMin + (yMax - yMin) * 0.24;
 
     const seriesData = (key) => rows.map((r) => [Number(r.day || 0), toPct(r[key])]);
 
@@ -210,8 +236,8 @@ const option = computed(() => {
         });
     }
     if (props.currentDay != null && Number.isFinite(Number(props.currentDay))) {
-        const clamped = Math.max(0, Math.min(horizon, Number(props.currentDay)));
-        const nearRight = clamped >= horizon * 0.84;
+        const clamped = Math.max(0, Math.min(maxDataDay, Number(props.currentDay)));
+        const nearRight = clamped >= defaultWindow * 0.84;
         markLines.push({
             xAxis: clamped,
             name: '当前恢复时刻',
@@ -220,7 +246,7 @@ const option = computed(() => {
         });
         markPointData.push({
             name: '当前时刻',
-            coord: [clamped, 24],
+            coord: [clamped, cursorY],
             symbol: 'circle',
             symbolSize: 6,
             itemStyle: { color: '#ff9c4d' },
@@ -242,11 +268,26 @@ const option = computed(() => {
 
     return {
         grid: { left: 54, right: 24, top: 38, bottom: 38 },
+        dataZoom: [
+            {
+                type: 'inside',
+                xAxisIndex: 0,
+                filterMode: 'none',
+                startValue: 0,
+                endValue: defaultWindow,
+                zoomOnMouseWheel: true,
+                moveOnMouseMove: true,
+                moveOnMouseWheel: false
+            }
+        ],
         tooltip: {
             trigger: 'axis',
+            confine: true,
+            padding: [6, 10],
+            extraCssText: 'pointer-events: none;',
             backgroundColor: 'rgba(6, 22, 42, 0.94)',
             borderColor: 'rgba(56, 189, 248, 0.45)',
-            textStyle: { fontSize: 13, color: '#e6f4ff' },
+            textStyle: { fontSize: 12, color: '#e6f4ff' },
             formatter(params) {
                 if (!params?.length) return '';
                 const day = params[0].data?.[0] ?? 0;
@@ -268,8 +309,8 @@ const option = computed(() => {
         xAxis: {
             type: 'value',
             min: 0,
-            max: horizon,
-            name: '恢复时间（天）',
+            max: maxDataDay,
+            name: '恢复时间（天，默认 0–180d，可左右拖拽）',
             nameLocation: 'middle',
             nameGap: 24,
             nameTextStyle: { fontSize: 13, color: '#c4e0f2' },
@@ -279,8 +320,8 @@ const option = computed(() => {
         },
         yAxis: {
             type: 'value',
-            min: 0,
-            max: 100,
+            min: yMin,
+            max: yMax,
             name: '功能保持率 (%)',
             nameLocation: 'middle',
             nameGap: 38,
@@ -346,7 +387,20 @@ onMounted(() => {
     observer.observe(element.value);
 });
 onActivated(() => chart?.resize());
-watch(option, (value) => chart?.setOption(value, true), { deep: true });
+
+// 数据源/模式切换时全量刷新（重置窗口为默认 0–180d）；仅拖动当前时刻时局部更新标线，不打断用户拖拽视角
+watch(() => [props.mode, props.timeline, props.assetCurve?.assetId, props.t90Day], () => {
+    chart?.setOption(option.value, true);
+}, { deep: true });
+
+watch(() => props.currentDay, () => {
+    const s0 = option.value.series?.[0];
+    if (!chart || !s0) return;
+    chart.setOption({
+        series: [{ markLine: s0.markLine, markPoint: s0.markPoint || { data: [] } }]
+    }, false);
+});
+
 onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose(); });
 </script>
 
@@ -357,5 +411,9 @@ onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose(); });
     width: 100%;
     height: 185px;
     min-height: 170px;
+    cursor: grab;
+}
+.resilience-curve-chart:active {
+    cursor: grabbing;
 }
 </style>

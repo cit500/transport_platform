@@ -19,78 +19,109 @@
     height: auto;
 }
 
-/* 左栏三面板按语义弹性分配 */
+/* 左栏：2 面板均分偏重上半「灾害场景」 */
 .resilience-main .heavy-left-column {
     display: flex;
     flex-direction: column;
     min-height: 0;
 }
 .resilience-main .heavy-left-column > .resilience-scenario-panel {
-    flex: 0 1 auto;
-    max-height: 39%;
-    min-height: 205px;
+    flex: 0 0 49%;
+    min-height: 360px;
 }
-.resilience-main .heavy-left-column > .resilience-control-panel {
-    flex: none;
-}
-.resilience-main .heavy-left-column > .resilience-queue-panel {
+.resilience-main .heavy-left-column > .resilience-plan-panel {
     flex: 1 1 auto;
-    min-height: 150px;
+    min-height: 240px;
 }
 
-/* 右栏两面板 */
+/* 右栏：提高综合韧性总评，关键桥隧识别占据余下空间 */
 .resilience-main .heavy-right-column {
     display: flex;
     flex-direction: column;
     min-height: 0;
 }
 .resilience-main .heavy-right-column > .resilience-summary-panel {
-    flex: none;
+    flex: 0 0 auto;
 }
 .resilience-main .heavy-right-column > .resilience-bottleneck-panel {
     flex: 1 1 auto;
-    min-height: 170px;
+    min-height: 150px;
 }
 
-/* 灾前基准概览条 + 情景与单设施 DS 微调 */
-.baseline-strip {
+/* 左侧面板 1 上半部分：N / D / T / F 显眼指标卡 */
+.ndtf-intro-grid {
     display: grid;
-    gap: 4px;
-    padding: 6px 9px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
     margin-bottom: 7px;
-    border: 1px solid rgba(56, 217, 245, 0.28);
-    border-radius: 4px;
-    background: rgba(6, 40, 68, 0.56);
-    font-size: 12px;
-    color: #cbe7f8;
 }
-.baseline-strip-norm {
+.ndtf-intro-card {
     display: flex;
-    justify-content: space-between;
-    color: #5ee9ff;
-    font-weight: 600;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border: 1px solid rgba(67, 217, 255, 0.28);
+    border-radius: 5px;
+    background: rgba(6, 40, 68, 0.62);
 }
-.scenario-brief {
-    margin-top: 6px;
-    padding: 6px 9px;
-    border-left: 2px solid var(--v2-cyan);
-    background: rgba(13, 77, 121, 0.18);
-    display: grid;
-    gap: 2px;
+.ndtf-letter {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    font-style: normal;
+    font-size: 14px;
+    font-weight: 800;
+    color: #031522;
 }
-.scenario-brief strong {
-    color: #e4f7ff;
+.badge-n { background: #35da87; box-shadow: 0 0 10px rgba(53, 218, 135, 0.45); }
+.badge-d { background: #f6c85f; box-shadow: 0 0 10px rgba(246, 200, 95, 0.45); }
+.badge-t { background: #a78bfa; color: #ffffff; box-shadow: 0 0 10px rgba(167, 139, 250, 0.45); }
+.badge-f { background: #38e0ff; box-shadow: 0 0 10px rgba(56, 224, 255, 0.5); }
+
+.ndtf-intro-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.ndtf-intro-text strong {
     font-size: 13px;
-    font-weight: 600;
+    color: #ecf8ff;
+    line-height: 1.15;
 }
-.scenario-brief span {
-    color: #9ec0d4;
+.ndtf-intro-text small {
+    font-size: 11px;
+    line-height: 1.25;
+    color: #9dc2d8;
+    white-space: normal;
+}
+
+.baseline-mini-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    margin-bottom: 7px;
+    border: 1px solid rgba(67, 217, 255, 0.22);
+    border-radius: 4px;
+    background: rgba(4, 28, 49, 0.54);
     font-size: 12px;
-    line-height: 1.4;
+    color: #b7d7ea;
+}
+.baseline-mini-meta b { color: #54eaff; }
+.baseline-mini-meta em { font-style: normal; color: #35da87; font-weight: 700; }
+
+.scenario-select-label {
+    margin-bottom: 6px !important;
 }
 
 .scenario-asset-preview {
-    margin-top: 6px;
+    flex: 1 1 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -138,11 +169,11 @@
 
 .ds-pill {
     flex: none;
-    padding: 2px 7px;
-    border-radius: 10px;
+    padding: 1px 6px;
+    border-radius: 9px;
     font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.02em;
 }
 .ds-pill.ds-DS0 { color: #35da87; background: rgba(53, 218, 135, 0.14); border: 1px solid rgba(53, 218, 135, 0.45); }
 .ds-pill.ds-DS1 { color: #43d9ff; background: rgba(67, 217, 255, 0.14); border: 1px solid rgba(67, 217, 255, 0.45); }
@@ -150,12 +181,12 @@
 .ds-pill.ds-DS3 { color: #ff9748; background: rgba(255, 151, 72, 0.16); border: 1px solid rgba(255, 151, 72, 0.55); }
 .ds-pill.ds-DS4 { color: #ff5669; background: rgba(255, 86, 105, 0.18); border: 1px solid rgba(255, 86, 105, 0.6); }
 
-/* 抢修控制参数 */
+/* 左侧面板 2：应急抢险方案（施工队 + 策略/评估同一行 + 单行排程队列） */
 .crew-selector-group {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    margin-bottom: 7px;
+    margin-bottom: 8px;
 }
 .crew-selector-label {
     font-size: 13px;
@@ -163,9 +194,7 @@
     display: flex;
     justify-content: space-between;
 }
-.crew-selector-label strong {
-    color: #5ee9ff;
-}
+.crew-selector-label strong { color: #5ee9ff; }
 .crew-pills {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
@@ -189,98 +218,83 @@
     box-shadow: 0 0 10px rgba(67, 217, 255, 0.25);
 }
 
-.resilience-param-row {
+.strategy-run-row {
     display: grid;
-    grid-template-columns: 1.45fr 1fr;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
-    margin-bottom: 7px;
+    align-items: center;
+    margin-bottom: 9px;
 }
-.resilience-param-row .field-label {
-    margin: 0;
-}
-
-.history-restore-row {
-    margin-top: 7px;
-}
-.history-restore-row select {
-    width: 100%;
-    height: 30px;
+.strategy-run-row select {
+    min-width: 0;
+    height: 34px;
     padding: 0 8px;
-    border: 1px solid rgba(64, 162, 211, 0.34);
+    border: 1px solid rgba(64, 162, 211, 0.38);
     border-radius: 4px;
-    color: #d0eaf8;
-    background: rgba(3, 30, 51, 0.84);
-    font-size: 12px;
+    color: #e4f5ff;
+    background: rgba(3, 30, 51, 0.86);
+    font-size: 13px;
+}
+.strategy-run-row .primary-run-button {
+    height: 34px;
+    padding: 0 14px;
+    font-size: 13px;
+    white-space: nowrap;
 }
 
-/* 应急抢修排程队列 */
 .repair-queue-list {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    display: grid;
-    align-content: start;
-    gap: 6px;
-    padding-right: 3px;
-}
-.repair-queue-item {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 6px 9px;
+    padding-right: 3px;
+}
+.repair-queue-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    gap: 6px;
+    height: 31px;
+    flex: none;
+    padding: 0 8px;
     border-left: 3px solid var(--v2-cyan);
-    background: rgba(5, 36, 61, 0.6);
+    background: rgba(5, 36, 61, 0.58);
     border-radius: 0 4px 4px 0;
     cursor: pointer;
     transition: background-color 0.15s ease;
 }
-.repair-queue-item:hover,
-.repair-queue-item.is-selected {
-    background: rgba(14, 65, 104, 0.82);
+.repair-queue-row:hover,
+.repair-queue-row.is-selected {
+    background: rgba(14, 65, 104, 0.84);
 }
-.repair-queue-item.ds-DS4 { border-left-color: #ff5669; }
-.repair-queue-item.ds-DS3 { border-left-color: #ff9748; }
-.repair-queue-item.ds-DS2 { border-left-color: #efd253; }
-.repair-queue-item.ds-DS1 { border-left-color: #43d9ff; }
-.repair-queue-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-}
-.repair-queue-top strong {
-    font-size: 13px;
+.repair-queue-row.ds-DS4 { border-left-color: #ff5669; }
+.repair-queue-row.ds-DS3 { border-left-color: #ff9748; }
+.repair-queue-row.ds-DS2 { border-left-color: #efd253; }
+.repair-queue-row.ds-DS1 { border-left-color: #43d9ff; }
+.rq-name {
+    font-size: 12px;
+    font-weight: 600;
     color: #eaf7ff;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.repair-queue-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    font-size: 12px;
-    color: #9ec1d6;
-}
-.crew-badge {
-    color: #5ce7ff;
-    font-weight: 600;
-}
-.unlock-badge {
-    padding: 1px 6px;
-    border-radius: 8px;
+.rq-crew {
     font-size: 11px;
-    color: #f6d55c;
-    background: rgba(239, 210, 83, 0.16);
-    border: 1px solid rgba(239, 210, 83, 0.42);
+    color: #5ee9ff;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.rq-days {
+    font-size: 11px;
+    color: #b7d7ea;
+    white-space: nowrap;
 }
 
 /* 地图应急点图标 */
-.emergency-station-wrap {
-    background: transparent;
-    border: 0;
-}
+.emergency-station-wrap { background: transparent; border: 0; }
 .emergency-station-badge {
     display: grid;
     place-items: center;
@@ -329,10 +343,7 @@
     font-weight: 500;
     cursor: pointer;
 }
-.resilience-state-switch button:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
+.resilience-state-switch button:disabled { opacity: 0.45; cursor: not-allowed; }
 .resilience-state-switch button.is-active {
     color: #fff;
     background: linear-gradient(90deg, rgba(23, 116, 171, 0.88), rgba(27, 171, 206, 0.58));
@@ -347,28 +358,26 @@
     background: rgba(2, 18, 36, 0.88);
 }
 .resilience-roadview-switch button {
-    padding: 4px 12px;
+    padding: 4px 16px;
     border: 0;
     background: transparent;
     color: #9ec0d4;
     font-size: 12px;
     cursor: pointer;
 }
-.resilience-roadview-switch button:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
+.resilience-roadview-switch button:disabled { opacity: 0.45; cursor: not-allowed; }
 .resilience-roadview-switch button.is-active {
     color: #e9fbff;
     background: rgba(20, 102, 148, 0.72);
     border-radius: 3px;
 }
 
+/* 更新高对比度图例颜色：正常实绿、抢通虚红、阻断实红、绕行虚绿 */
 .resilience-legend-inline {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 6px 12px;
+    padding: 6px 13px;
     border: 1px solid rgba(63, 169, 222, 0.38);
     border-radius: 4px;
     background: rgba(1, 13, 29, 0.88);
@@ -382,14 +391,13 @@
     white-space: nowrap;
 }
 .resilience-legend-inline i {
-    width: 15px;
+    width: 17px;
     border-top: 3px solid;
 }
-.l-normal { border-color: #35da87 !important; }
-.l-reduced { border-color: #efd253 !important; }
-.l-blocked { border-color: #ff5669 !important; }
-.l-detour { border-color: #f6c85f !important; border-top-style: dashed !important; }
-.l-isolated { border-color: #e85dff !important; }
+.l-normal-green { border-color: #16a34a !important; }
+.l-emerg-red { border-color: #ef4444 !important; border-top-style: dashed !important; }
+.l-blocked-red { border-color: #dc2626 !important; }
+.l-detour-green { border-color: #16a34a !important; border-top-style: dashed !important; }
 .l-station {
     display: inline-grid !important;
     place-items: center;
@@ -422,9 +430,7 @@
     color: #dcf2ff;
     font-size: 13px;
 }
-.recovery-time-control.is-open {
-    display: flex;
-}
+.recovery-time-control.is-open { display: flex; }
 .play-toggle-btn {
     flex: none;
     width: 32px;
@@ -438,11 +444,7 @@
     display: grid;
     place-items: center;
 }
-.recovery-time-control input[type="range"] {
-    flex: 1;
-    accent-color: #43d9ff;
-    cursor: pointer;
-}
+.recovery-time-control input[type="range"] { flex: 1; accent-color: #43d9ff; cursor: pointer; }
 .recovery-readout {
     display: flex;
     align-items: center;
@@ -450,14 +452,8 @@
     white-space: nowrap;
     font-size: 12px;
 }
-.recovery-readout strong {
-    color: #f6d55c;
-}
-.recovery-readout em {
-    font-style: normal;
-    color: #38e0ff;
-    font-weight: 600;
-}
+.recovery-readout strong { color: #f6d55c; }
+.recovery-readout em { font-style: normal; color: #38e0ff; font-weight: 600; }
 
 /* 中栏底栏与曲线模式切换 */
 .resilience-bottom-panel {
@@ -474,9 +470,7 @@
     justify-content: space-between;
     gap: 10px;
 }
-.resilience-bottom-bar .bottom-tabs {
-    flex: 1;
-}
+.resilience-bottom-bar .bottom-tabs { flex: 1; }
 .curve-mode-switch {
     display: flex;
     align-items: center;
@@ -515,11 +509,7 @@
 }
 
 /* OD 走廊与两阶段甘特条 */
-.od-tab-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
+.od-tab-wrap { display: flex; flex-direction: column; gap: 8px; }
 .od-tab-toolbar {
     display: flex;
     align-items: center;
@@ -542,34 +532,24 @@
     color: #ffd7dc;
     background: rgba(130, 28, 46, 0.55);
 }
-.od-corridor-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 7px;
-}
+.od-corridor-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .od-corridor-card {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     padding: 7px 9px;
-    border-left: 3px solid #35da87;
+    border-left: 3px solid #16a34a;
     background: rgba(5, 36, 61, 0.62);
     border-radius: 0 4px 4px 0;
 }
 .od-corridor-card.is-detour { border-left-color: #efd253; }
 .od-corridor-card.is-unreachable {
-    border-left-color: #ff5669;
+    border-left-color: #dc2626;
     background: rgba(74, 18, 32, 0.45);
 }
 .od-corridor-main { min-width: 0; display: grid; gap: 2px; }
-.od-corridor-main strong {
-    font-size: 13px;
-    color: #eaf7ff;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
+.od-corridor-main strong { font-size: 13px; color: #eaf7ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .od-corridor-main small { font-size: 12px; color: #96bad0; }
 .od-status-tag { flex: none; font-size: 12px; font-weight: 700; color: #35da87; }
 .od-corridor-card.is-detour .od-status-tag { color: #f6d55c; }
@@ -583,18 +563,10 @@
     font-size: 12px;
     color: #a9cbe0;
 }
-.gantt-legend span {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-.gantt-legend i {
-    width: 14px;
-    height: 7px;
-    border-radius: 3px;
-}
-.g-emerg { background: linear-gradient(90deg, #e07c24, #f6c85f); }
-.g-perm { background: linear-gradient(90deg, #1ea8e0, #35da87); }
+.gantt-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.gantt-legend i { width: 14px; height: 7px; border-radius: 3px; }
+.g-emerg { background: linear-gradient(90deg, #dc2626, #f87171); }
+.g-perm { background: linear-gradient(90deg, #1ea8e0, #16a34a); }
 
 .gantt-list { display: grid; gap: 5px; }
 .gantt-row {
@@ -625,38 +597,38 @@
     top: 2px;
     bottom: 2px;
     border-radius: 5px 0 0 5px;
-    background: linear-gradient(90deg, #e07c24, #f6c85f);
+    background: linear-gradient(90deg, #dc2626, #f87171);
 }
 .gantt-bar-perm {
     position: absolute;
     top: 2px;
     bottom: 2px;
     border-radius: 5px;
-    background: linear-gradient(90deg, #1ea8e0, #35da87);
+    background: linear-gradient(90deg, #1ea8e0, #16a34a);
 }
 .gantt-bar-perm.has-emerg { border-radius: 0 5px 5px 0; }
 .gantt-days { font-size: 12px; color: #b7d7ea; text-align: right; white-space: nowrap; }
 
-/* 右栏 N-D-T-F 总评与关键桥隧排名 */
+/* 右栏：提高并突出综合韧性总评 */
 .resilience-score-hero {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 7px 10px;
-    border: 1px solid rgba(67, 217, 255, 0.3);
+    padding: 11px 12px;
+    border: 1px solid rgba(67, 217, 255, 0.42);
     border-radius: 6px;
-    background: rgba(4, 34, 58, 0.56);
-    margin-bottom: 7px;
+    background: linear-gradient(135deg, rgba(8, 52, 86, 0.68), rgba(4, 30, 54, 0.68));
+    margin-bottom: 9px;
 }
-.resilience-score-main { display: flex; flex-direction: column; gap: 2px; }
-.resilience-score-main span { font-size: 12px; color: #9ec0d5; }
-.resilience-score-main strong { font-size: 26px; line-height: 1.1; color: #54eaff; }
-.resilience-score-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.resilience-score-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.resilience-score-main span { font-size: 12px; color: #b2d3e7; white-space: nowrap; }
+.resilience-score-main strong { font-size: 32px; line-height: 1.05; color: #5ef0ff; text-shadow: 0 0 12px rgba(67, 217, 255, 0.35); }
+.resilience-score-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
 .resilience-level-badge {
-    padding: 2px 10px;
+    padding: 3px 11px;
     border-radius: 12px;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
     color: #031522;
     background: #38e0ff;
@@ -664,42 +636,64 @@
 .resilience-level-badge.is-high { background: #35da87; }
 .resilience-level-badge.is-mid { background: #efd253; }
 .resilience-level-badge.is-low { background: #ff6b7d; color: #ffffff; }
-.t90-readout { font-size: 12px; color: #d6eefb; }
-.t90-readout b { color: #f6d55c; }
+.t90-readout { font-size: 13px; color: #e2f5ff; white-space: nowrap; }
+.t90-readout b { color: #f6d55c; font-size: 15px; }
 
-.ndtf-mini-grid {
+.ndtf-mini-grid.is-prominent {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
-    gap: 5px;
-    margin-bottom: 6px;
+    gap: 7px;
+    margin-bottom: 9px;
 }
-.ndtf-mini-card {
-    padding: 5px 8px;
-    border: 1px solid rgba(74, 165, 208, 0.22);
-    border-radius: 4px;
-    background: rgba(4, 34, 57, 0.48);
+.ndtf-mini-grid.is-prominent .ndtf-mini-card {
+    padding: 8px 10px;
+    border: 1px solid rgba(74, 165, 208, 0.3);
+    border-radius: 5px;
+    background: rgba(5, 38, 64, 0.58);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
-.ndtf-mini-card span { font-size: 11px; color: #9ec0d5; }
-.ndtf-mini-card strong { font-size: 13px; color: #54eaff; }
+.ndtf-mini-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.ndtf-mini-head .ndtf-letter {
+    width: 20px;
+    height: 20px;
+    font-size: 12px;
+}
+.ndtf-mini-head span {
+    font-size: 13px;
+    font-weight: 600;
+    color: #d7eefb;
+}
+.ndtf-mini-grid.is-prominent .ndtf-mini-card strong {
+    font-size: 16px;
+    font-weight: 700;
+    color: #62f0ff;
+}
+.ndtf-mini-grid.is-prominent .ndtf-mini-card small {
+    font-size: 11px;
+    color: #8ab0c7;
+}
 
 .resilience-kpi-compact {
     display: flex;
     justify-content: space-between;
-    padding: 5px 8px;
-    margin-bottom: 6px;
-    border: 1px solid rgba(74, 165, 208, 0.18);
+    padding: 7px 10px;
+    margin-bottom: 8px;
+    border: 1px solid rgba(74, 165, 208, 0.22);
     border-radius: 4px;
-    background: rgba(4, 30, 52, 0.42);
+    background: rgba(4, 30, 52, 0.48);
     font-size: 12px;
-    color: #b8d8eb;
+    color: #c2dff0;
 }
 .resilience-kpi-compact b { color: #f6d55c; }
 
 .comparison-diff-banner {
-    margin-bottom: 6px;
+    margin-bottom: 8px;
     padding: 6px 9px;
     border: 1px solid rgba(67, 217, 255, 0.36);
     border-radius: 4px;
@@ -713,9 +707,9 @@
 .diff-pos { color: #35da87; font-weight: 700; }
 .diff-neg { color: #ff8066; font-weight: 700; }
 
-.resilience-save-btn { width: 100%; height: 34px; font-size: 14px; }
+.resilience-save-btn { width: 100%; height: 36px; font-size: 14px; }
 
-/* N-1 关键桥隧识别 */
+/* 关键桥隧识别：缩小说明文字字号保持主信息突出 */
 .bottleneck-list {
     flex: 1 1 auto;
     min-height: 0;
@@ -728,15 +722,15 @@
 .bottleneck-item {
     display: grid;
     gap: 3px;
-    padding: 7px 9px;
+    padding: 6px 9px;
     border-left: 3px solid #38e0ff;
     background: rgba(5, 36, 61, 0.62);
     border-radius: 0 4px 4px 0;
     cursor: pointer;
     transition: background-color 0.15s ease;
 }
-.bottleneck-item.is-critical { border-left-color: #ff5669; }
-.bottleneck-item.is-warn { border-left-color: #ff9748; }
+.bottleneck-item.is-critical { border-left-color: #dc2626; }
+.bottleneck-item.is-warn { border-left-color: #ef4444; }
 .bottleneck-item:hover,
 .bottleneck-item.is-selected { background: rgba(15, 68, 108, 0.82); }
 .bottleneck-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -748,4 +742,4 @@
     text-overflow: ellipsis;
 }
 .bottleneck-impact { flex: none; font-size: 12px; color: #ff8c61; font-weight: 700; }
-.bottleneck-advice { margin: 0; font-size: 12px; line-height: 1.4; color: #b4d4e7; }
+.bottleneck-advice { margin: 0; font-size: 11px; line-height: 1.35; color: #9dc0d5; }
