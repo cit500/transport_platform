@@ -1,6 +1,7 @@
 <script setup>
+defineOptions({ name: 'ResilienceView' });
 import MapTools from '../components/command/MapTools.vue';
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onActivated, onMounted, reactive, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import ScreenShell from '../components/command/ScreenShell.vue';
 import CommandHeader from '../components/command/CommandHeader.vue';
@@ -20,6 +21,7 @@ async function run(){loading.value=true;addLog('正在建立正常基准并分�
 async function restore(id){if(!id)return;try{result.value=await api(`/resilience/tasks/${id}`);networkState.value='post';ui.toast('历史韧性结果已恢复','success')}catch(e){ui.toast(e.message)}}
 function reset(){result.value=null;networkState.value='normal';timeIndex.value=0;mapRef.value?.reset();addLog('已重置本次路网韧性评估。')}
 onMounted(async()=>{try{Object.assign(bootstrap,await api('/resilience/bootstrap'));await Promise.all([platform.loadMap('regions'),platform.loadMap('roads')]);form.odProfileId=(bootstrap.odProfiles.find(x=>x.isDefault)||bootstrap.odProfiles[0])?.id;form.recoveryPlanId=(bootstrap.recoveryPlans.find(x=>x.isDefault)||bootstrap.recoveryPlans[0])?.id;addLog(`已读取 ${bootstrap.odProfiles.length} 套OD方案。`)}catch(e){ui.toast('路网韧性评估后台尚未连接');addLog(e.message)}});
+onActivated(() => mapRef.value?.resize());
 </script>
 
 <template><ScreenShell @resized="mapRef?.resize()"><div class="resilience-workbench"><CommandHeader/><main class="heavy-main resilience-main">

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts/core';
 import { LineChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, MarkLineComponent, TooltipComponent } from 'echarts/components';
@@ -20,19 +20,18 @@ let observer;
 const option = computed(() => {
     const rows = (props.curves || []).filter((row) => !row.invalid);
     const axis = rows.map((row) => Number(row.im));
-    const colors = ['#829BAA', '#668AA0', '#52768F', '#405D79'];
+    const colors = ['#38d9f5', '#f6c85f', '#f59e42', '#f45d6d'];
     const series = [1, 2, 3, 4].map((ds) => ({
         name: `P(DS≥DS${ds})`,
         type: 'line',
         smooth: false,
         symbol: 'none',
-        lineStyle: { width: 1.6, color: colors[ds - 1] },
+        lineStyle: { width: 2.2, color: colors[ds - 1] },
         itemStyle: { color: colors[ds - 1] },
         data: rows.map((row) => row[`exceedanceDS${ds}`])
     }));
     // x 轴是类目轴：markLine 的 xAxis 会被解释为"类目下标"而非数值，
     // 必须把当前 IM 换算成最近采样点的下标，否则虚线永远贴在最左侧。
-    // 采样点由后端线性等距生成（validMin→validMax），按下标换算足够精确。
     let imIndex = null;
     let outOfRange = false;
     if (props.currentIm != null && axis.length >= 2) {
@@ -47,35 +46,58 @@ const option = computed(() => {
             silent: true,
             symbol: 'none',
             label: {
+                position: 'insideEndTop',
+                distance: [0, 6],
                 formatter: `当前 ${props.currentIm} ${props.unit}${outOfRange ? '（超出曲线范围）' : ''}`,
-                color: '#D85A30', fontSize: 11
+                color: '#ff935c',
+                fontSize: 13,
+                fontWeight: 600
             },
-            lineStyle: { color: '#D85A30', type: 'dashed', width: 1 },
+            lineStyle: { color: '#ff935c', type: 'dashed', width: 1.5 },
             data: [{ xAxis: imIndex }]
         };
     }
     return {
-        grid: { left: 44, right: 16, top: 26, bottom: 30 },
-        tooltip: { trigger: 'axis', valueFormatter: (v) => (v == null ? '-' : Number(v).toFixed(4)) },
-        legend: { top: 0, itemHeight: 8, itemWidth: 14, textStyle: { fontSize: 11, color: '#A9BCCF' } },
+        grid: { left: 56, right: 20, top: 36, bottom: 42 },
+        tooltip: {
+            trigger: 'axis',
+            backgroundColor: 'rgba(6, 22, 42, 0.94)',
+            borderColor: 'rgba(56, 189, 248, 0.45)',
+            textStyle: { fontSize: 13, color: '#e6f4ff' },
+            valueFormatter: (v) => (v == null ? '-' : Number(v).toFixed(4))
+        },
+        legend: {
+            top: 2,
+            left: 'center',
+            itemHeight: 10,
+            itemWidth: 18,
+            itemGap: 14,
+            textStyle: { fontSize: 13, color: '#d4eaf8' }
+        },
         xAxis: {
             type: 'category',
             data: axis,
             name: `IM (${props.unit})`,
             nameLocation: 'middle',
-            nameGap: 20,
-            nameTextStyle: { fontSize: 11, color: '#8FA3B8' },
-            axisLabel: { fontSize: 10, color: '#8FA3B8', formatter: (v) => (Number(v) >= 1 ? Number(v).toFixed(1) : Number(v).toFixed(2)) },
-            axisLine: { lineStyle: { color: 'rgba(120,180,220,.35)' } }
+            nameGap: 24,
+            nameTextStyle: { fontSize: 13, color: '#c4e0f2' },
+            axisLabel: {
+                fontSize: 12,
+                color: '#b4d0e4',
+                formatter: (v) => (Number(v) >= 1 ? Number(v).toFixed(1) : Number(v).toFixed(2))
+            },
+            axisLine: { lineStyle: { color: 'rgba(120, 180, 220, 0.42)' } }
         },
         yAxis: {
             type: 'value',
             min: 0,
             max: 1,
             name: '超越概率',
-            nameTextStyle: { fontSize: 11, color: '#8FA3B8' },
-            axisLabel: { fontSize: 10, color: '#8FA3B8' },
-            splitLine: { lineStyle: { color: 'rgba(120,180,220,.14)' } }
+            nameLocation: 'middle',
+            nameGap: 38,
+            nameTextStyle: { fontSize: 13, color: '#c4e0f2' },
+            axisLabel: { fontSize: 12, color: '#b4d0e4' },
+            splitLine: { lineStyle: { color: 'rgba(120, 180, 220, 0.16)' } }
         },
         series
     };
@@ -87,6 +109,7 @@ onMounted(() => {
     observer = new ResizeObserver(() => chart?.resize());
     observer.observe(element.value);
 });
+onActivated(() => chart?.resize());
 watch(option, (value) => chart?.setOption(value, true), { deep: true });
 onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose(); });
 </script>
@@ -94,5 +117,5 @@ onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose(); });
 <template><div ref="element" class="fragility-curve"></div></template>
 
 <style scoped>
-.fragility-curve { width: 100%; flex: 1 1 auto; min-height: 120px; }
+.fragility-curve { width: 100%; flex: 1 1 auto; min-height: 150px; }
 </style>

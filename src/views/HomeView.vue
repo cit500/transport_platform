@@ -1,4 +1,5 @@
 <script setup>
+defineOptions({ name: 'HomeView' });
 import MapTools from '../components/command/MapTools.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { storeToRefs } from 'pinia';

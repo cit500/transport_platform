@@ -35,13 +35,20 @@
 .route-count { float:right; font-size:14px; color:#8bd7e8; }
 .route-facility-panel { display:flex; flex-direction:column; }
 .route-facility-scroll { min-height:0; overflow-y:auto; flex:1; }
-.route-facility { display:grid; grid-template-columns:25px minmax(0,1fr) 74px; gap:8px; align-items:center; width:100%; box-sizing:border-box; padding:10px 4px; border:0; border-bottom:1px solid #1b3a50; color:#d2e7f4; background:transparent; text-align:left; }
+.route-facility { display:flex; flex-direction:column; gap:8px; width:100%; box-sizing:border-box; padding:10px 11px; margin-bottom:9px; border:1px solid rgba(56, 189, 248, .22); border-radius:6px; color:#d2e7f4; background:rgba(8, 30, 50, .58); text-align:left; transition:border-color .16s, background-color .16s; }
+.route-facility:hover { border-color:rgba(67, 217, 255, .44); background:rgba(10, 38, 62, .72); }
+.route-facility-top { display:grid; grid-template-columns:25px minmax(0,1fr) 74px; gap:8px; align-items:center; }
 .route-facility-focus { min-width:0; border:0; padding:0; background:transparent; color:inherit; text-align:left; }
 .route-assess-button { padding:6px 4px; border:1px solid #346179; border-radius:4px; background:#0d2e42; color:#b4e4f2; font-size:13px; }
-.route-facility strong { display:block; font-size:15px; font-weight:500; overflow-wrap:anywhere; }
-.route-facility-status { display:inline-block; margin-left:7px; color:#7895aa; font-size:12px; font-style:normal; font-weight:400; }
-.route-facility small { display:block; margin-top:5px; color:#7fa3ba; font-size:12px; }
-.route-facility.is-selected { background:#0b3047; }
+.route-facility strong { display:block; font-size:15px; font-weight:600; overflow-wrap:anywhere; }
+.route-facility-status { display:inline-block; margin-left:7px; color:#7895aa; font-size:12px; font-style:normal; font-weight:500; }
+.route-facility-specs { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:7px; border-top:1px dashed rgba(56, 189, 248, .18); }
+.route-facility-chips { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+.route-spec-chip { display:inline-flex; align-items:baseline; gap:4px; padding:3px 8px; border-radius:4px; border:1px solid rgba(56, 189, 248, .2); background:rgba(5, 22, 39, .72); font-size:12px; }
+.route-spec-chip em { font-style:normal; color:#82a8c2; }
+.route-spec-chip b { color:#9eeaff; font-weight:600; }
+.route-facility-specs small { color:#7fa3ba; font-size:12px; white-space:nowrap; }
+.route-facility.is-selected { border-color:#45d4ee; background:rgba(11, 48, 71, .86); }
 .route-order { border:1px solid #2d647a; padding:2px; color:#68c4dc; text-align:center; font-size:12px; }
 .route-center { gap:0; }
 .route-center .heavy-map-panel { min-height:170px; }

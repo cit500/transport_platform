@@ -1,6 +1,7 @@
 <script setup>
+defineOptions({ name: 'HeavyView' });
 import MapTools from '../components/command/MapTools.vue';
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import ScreenShell from '../components/command/ScreenShell.vue';
 import CommandHeader from '../components/command/CommandHeader.vue';
@@ -105,6 +106,27 @@ const cardAsset = computed(() => routeAssets.value.find(a => String(a.id) === St
 const cardBasicFacts = computed(() => cardAsset.value ? buildAssetFacts(cardAsset.value, assetDetailCache[String(cardAsset.value.id)]) : []);
 const detailHeavyAssessment = computed(() => detailAssetId.value == null ? null : (assessments.value[String(detailAssetId.value)] || null));
 const format = (value, digits = 0) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits });
+const mapAssetPropsById = computed(() => new Map(
+    (mapData.value.assets?.features || []).map((f) => [Number(f.properties?.id), f.properties || {}])
+));
+function assetConstraints(asset) {
+    const cached = assetDetailCache[String(asset.id)]?.detail || {};
+    const fallback = mapAssetPropsById.value.get(Number(asset.id)) || {};
+    if (asset.assetType === 'TUNNEL') {
+        const vClr = asset.verticalClearanceM ?? cached.vertical_clearance_m ?? fallback.verticalClearanceM;
+        const hClr = asset.horizontalClearanceM ?? cached.horizontal_clearance_m ?? fallback.horizontalClearanceM;
+        return [
+            { label: '净高', value: vClr != null ? `${Number(vClr).toFixed(1)} m` : '—' },
+            { label: '净宽', value: hClr != null ? `${Number(hClr).toFixed(1)} m` : '—' }
+        ];
+    }
+    const loadTon = asset.designLoadTon ?? cached.design_load_ton ?? fallback.designLoadTon;
+    const deckW = asset.deckWidthM ?? cached.deck_width_m ?? fallback.deckWidthM;
+    return [
+        { label: '限载', value: loadTon != null ? `${Number(loadTon).toFixed(0)} t` : '—' },
+        { label: '桥面宽', value: deckW != null ? `${Number(deckW).toFixed(1)} m` : '—' }
+    ];
+}
 const groups = computed(() => [
     { name: '沿线桥梁', type: 'BRIDGE', items: filteredAssets.value.filter(a => a.assetType === 'BRIDGE') },
     { name: '沿线隧道', type: 'TUNNEL', items: filteredAssets.value.filter(a => a.assetType === 'TUNNEL') }
@@ -238,6 +260,7 @@ async function run() {
             } catch(e) { assessments.value={}; addLog('旧评估结果未能核对，沿线设施需重新评估：'+e.message); }
         }
         result.value=planned;
+        prefetchAssetDetails(planned.assets);
         if (result.value.status === 'SAME_NODE') mapRef.value?.focus(result.value.origin.node.latitude, result.value.origin.node.longitude, 13);
         addLog(result.value.message + '；服务端 ' + format(result.value.timings.totalMs, 1) + ' ms');
     } catch (e) { error.value = e.message; addLog('规划失败：' + e.message); }
@@ -309,6 +332,7 @@ async function runContinuityPlan() {
         });
         continuityAvoidedAssets.value = avoided;
         continuityResult.value = planned;
+        prefetchAssetDetails(planned.assets);
         if (planned.reachable) {
             const delta = Number(planned.distanceKm) - Number(result.value.distanceKm);
             continuityNotice.value = `已避开 ${avoided.length} 处不可通行设施，绕行里程 ${format(planned.distanceKm, 3)} km（+${format(delta, 3)} km）。`;
@@ -323,6 +347,18 @@ async function runContinuityPlan() {
     } finally {
         continuityLoading.value = false;
     }
+}
+async function prefetchAssetDetails(list = []) {
+    const missing = (list || [])
+        .filter((a) => a && a.id != null && !assetDetailCache[String(a.id)]
+            && a.designLoadTon == null && a.verticalClearanceM == null)
+        .map((a) => Number(a.id));
+    if (!missing.length) return;
+    await Promise.allSettled(missing.map(async (id) => {
+        try {
+            assetDetailCache[String(id)] = await adminApi(`/assets/${id}`);
+        } catch { /* 静默降级 */ }
+    }));
 }
 async function focusAsset(asset) {
     const id = asset.id ?? asset.assetId;
@@ -349,6 +385,7 @@ async function loadMap() {
     catch (e) { mapError.value = '背景路网加载失败：' + e.message; }
 }
 onMounted(() => { loadMap(); autoFitBottomPanel(); });
+onActivated(() => { mapRef.value?.resize(); autoFitBottomPanel(); });
 </script>
 
 <template>
@@ -408,8 +445,21 @@ onMounted(() => { loadMap(); autoFitBottomPanel(); });
         <h2 class="tech-panel-title">{{ group.name }}<span class="route-count">{{ group.items.length }} 处</span></h2>
         <div class="route-facility-scroll">
           <div v-for="(asset,index) in group.items" :key="asset.id" class="route-facility" :class="{'is-selected':selectedAsset===asset.id}">
-            <span class="route-order">{{ index+1 }}</span><button class="route-facility-focus" @click="focusAsset(asset)"><strong>{{ asset.assetName }}<em :class="['route-facility-status','pass-status-'+effectiveStatus(asset)]">{{ statusLabel(effectiveStatus(asset)) }}</em></strong><small>{{ asset.assetCode }}</small></button>
-            <button class="route-assess-button" :disabled="loading" @click="openAssessment(asset)">通行评估</button>
+            <div class="route-facility-top">
+              <span class="route-order">{{ index+1 }}</span>
+              <button class="route-facility-focus" @click="focusAsset(asset)">
+                <strong>{{ asset.assetName }}<em :class="['route-facility-status','pass-status-'+effectiveStatus(asset)]">{{ statusLabel(effectiveStatus(asset)) }}</em></strong>
+              </button>
+              <button class="route-assess-button" :disabled="loading" @click="openAssessment(asset)">通行评估</button>
+            </div>
+            <div class="route-facility-specs">
+              <div class="route-facility-chips">
+                <span v-for="spec in assetConstraints(asset)" :key="spec.label" class="route-spec-chip">
+                  <em>{{ spec.label }}</em><b>{{ spec.value }}</b>
+                </span>
+              </div>
+              <small>{{ asset.assetCode }}</small>
+            </div>
           </div>
           <p v-if="!group.items.length" class="empty-tip">{{ !result ? '规划完成后显示沿线清单' : !result.reachable ? '当前无可达路径' : statusFilter!=='ALL' ? '当前筛选条件下无设施' : '本路径未检索到绑定'+(group.type==='BRIDGE'?'桥梁':'隧道') }}</p>
         </div>

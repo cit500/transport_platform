@@ -22,7 +22,7 @@ const llmSource = ref('');
 const rawOutput = ref('');
 const showRaw = ref(false);
 
-const TYPES = [['EARTHQUAKE', '地震评估'], ['DEBRIS_FLOW', '泥石流评估']];
+const TYPES = [['EARTHQUAKE', '地震'], ['DEBRIS_FLOW', '泥石流']];
 
 const DEBRIS_FIELDS = [
     ['intensityMmH', '短历时雨强 (mm/h)', 0.1],
@@ -103,6 +103,7 @@ async function fetchContext() {
 
 <template>
 <section class="tech-panel hazard-source-panel">
+    <h2 class="tech-panel-title">灾害类型</h2>
     <div class="hazard-type-row">
         <button v-for="t in TYPES" :key="t[0]" :class="{ 'is-active': mode === t[0] }"
                 @click="switchMode(t[0])">{{ t[1] }}</button>

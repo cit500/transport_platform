@@ -1,6 +1,7 @@
 <script setup>
+defineOptions({ name: 'DisasterView' });
 import MapTools from '../components/command/MapTools.vue';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import ScreenShell from '../components/command/ScreenShell.vue';
@@ -56,18 +57,11 @@ const saveDialog = reactive({ open: false, name: '', saving: false });
 
 // ------------------------------------------------------------------ 地图图层
 const baseType = ref('electronic');           // 电子 / 卫星，默认电子地图
-const regionLabels = ref(false);              // 区县名称标签（默认关闭，保持原视图）
-const overlays = reactive({ regions: true, roads: true, assets: true });
 
 function setBaseLayer(name) {
     if (!['satellite', 'electronic'].includes(name)) return;
     baseType.value = name;
     mapRef.value?.setBase(name);
-}
-function setOverlay(name, checked) {
-    if (name === 'labels') { regionLabels.value = checked; return; }
-    overlays[name] = checked;
-    mapRef.value?.toggleLayer(name, checked);
 }
 // 复位 = 聚焦当前灾害源（震中/泥石流源），比回到固定初始视图更符合本页语义
 function focusHazard() {
@@ -75,13 +69,13 @@ function focusHazard() {
     mapRef.value?.focus(form.latitude, form.longitude, 9);
 }
 
-// 地图区与底部指标栏之间的可拖拽分隔
-const centerCol = ref();
-const { bottomHeight, maxHeight, startResize, resizeBottom } = useMapPanelResize(centerCol, mapRef, 176);
+// 地图区与底部指标栏之间的可拖拽分隔与自动高度适配
+const centerCol = ref(), bottomTabsRef = ref(null), dsLegendRef = ref(null), bottomInnerRef = ref(null);
+const { bottomHeight, maxHeight, startResize, resizeBottom, setBottomHeight } = useMapPanelResize(centerCol, mapRef, 148);
 
 const hazardLabel = computed(() => (mode.value === 'EARTHQUAKE' ? '地震' : '泥石流'));
 const DS_TEXT = ['基本完好', '轻微损伤', '中等损伤', '严重损伤', '毁坏'];
-const DS_COLORS = ['#829BAA', '#668AA0', '#52768F', '#405D79', '#314760'];
+const DS_COLORS = ['#2dd496', '#38d9f5', '#f6c85f', '#f59e42', '#f45d6d'];
 
 function haversineKm(lat1, lon1, lat2, lon2) {
     if ([lat1, lon1, lat2, lon2].some((v) => v == null || !Number.isFinite(Number(v)))) return null;
@@ -591,7 +585,32 @@ watch(() => allowResearch.TUNNEL, () => {
     if (!suppressParamClear) clearGroupDraft('TUNNEL', '隧道参考模型开关已变化，已清空隧道旧评估草稿。');
 });
 
+async function autoFitBottomPanel() {
+    await nextTick();
+    const tabsH = bottomTabsRef.value?.offsetHeight || 38;
+    const cap = Math.min(maxHeight.value || 420, 350);
+    let target = 132;
+    if (bottom.value === 'result') {
+        if (!selectedAsset.value) {
+            target = 132;
+        } else {
+            const legendH = dsLegendRef.value?.scrollHeight || 204;
+            target = Math.max(256, Math.min(cap, Math.ceil(tabsH + legendH + 22)));
+        }
+    } else if (bottom.value === 'derivation') {
+        const innerH = bottomInnerRef.value?.offsetHeight || 72;
+        target = Math.max(132, Math.min(cap, Math.ceil(tabsH + innerH + 26)));
+    } else {
+        const innerH = bottomInnerRef.value?.offsetHeight || 72;
+        target = Math.max(132, Math.min(220, Math.ceil(tabsH + innerH + 24)));
+    }
+    if (Math.abs(target - bottomHeight.value) >= 2) setBottomHeight(target);
+}
+
+watch([bottom, selectedAsset, derivation, () => logs.value.length], autoFitBottomPanel, { flush: 'post' });
+
 onMounted(async () => {
+    autoFitBottomPanel();
     try {
         const data = await api('/disaster/bootstrap');
         Object.assign(bootstrap, data);
@@ -601,6 +620,10 @@ onMounted(async () => {
         ui.toast('灾害评估后台尚未连接');
         addLog(e.message);
     }
+});
+onActivated(() => {
+    mapRef.value?.resize();
+    autoFitBottomPanel();
 });
 </script>
 
@@ -643,7 +666,8 @@ onMounted(async () => {
                               :assets="mapAssets" :epicenter="epicenter"
                               :pick-mode="pickMode" :selected-asset-id="cardAssetId ?? selectedAssetId"
                               :interactive-regions="false" :outline-regions="true"
-                              :region-indicator="''" :show-region-labels="regionLabels"
+                              :region-indicator="''" :show-region-labels="false"
+                              :default-layer-visibility="{ regions: false, roads: false, assets: true }"
                               @map-click="onMapClick" @asset-click="onAssetClick" />
                 <div class="map-grid-overlay"></div>
                 <div v-if="pickMode" class="cm-map-top">
@@ -662,16 +686,6 @@ onMounted(async () => {
                                     :class="{ 'is-active': baseType === modeItem[0] }"
                                     :aria-checked="baseType === modeItem[0]"
                                     @click="setBaseLayer(modeItem[0])">{{ modeItem[1] }}</button>
-                        </div>
-                        <div class="cm-pill-group" aria-label="业务图层开关">
-                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': overlays.roads }"
-                                    :aria-pressed="overlays.roads" @click="setOverlay('roads', !overlays.roads)">背景路网</button>
-                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': overlays.assets }"
-                                    :aria-pressed="overlays.assets" @click="setOverlay('assets', !overlays.assets)">桥隧标记</button>
-                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': overlays.regions }"
-                                    :aria-pressed="overlays.regions" @click="setOverlay('regions', !overlays.regions)">区县边界</button>
-                            <button type="button" class="cm-pill-btn" :class="{ 'is-active': regionLabels }"
-                                    :aria-pressed="regionLabels" @click="setOverlay('labels', !regionLabels)">区名</button>
                         </div>
                     </div>
                 </div>
@@ -704,7 +718,7 @@ onMounted(async () => {
             </div>
 
             <section class="heavy-bottom-panel" :style="{ height: bottomHeight + 'px' }">
-                <div class="bottom-tabs">
+                <div ref="bottomTabsRef" class="bottom-tabs">
                     <button v-for="t in [['result', '评估结果'], ['derivation', '推演过程'], ['logs', '任务日志']]"
                             :key="t[0]" :class="{ 'is-active': bottom === t[0] }" @click="bottom = t[0]">{{ t[1] }}</button>
                 </div>
@@ -712,14 +726,9 @@ onMounted(async () => {
                 <div v-if="bottom === 'result'" class="assessment-result-row">
                     <div class="curve-panel">
                         <p v-if="!selectedAsset" class="empty-tip">完成评估后，点击地图设施或右侧结果列表切换查看该设施的易损性曲线。</p>
-                        <template v-else>
-                            <p class="curve-caption">
-                                {{ selectedAsset.assetName }} · {{ selectedAsset.modelName }} · 强度指标 {{ selectedAsset.imType }}（{{ curveModel?.imUnit || 'g' }}）
-                            </p>
-                            <FragilityCurveChart :curves="curves" :current-im="currentIm" :unit="curveModel?.imUnit || 'g'" />
-                        </template>
+                        <FragilityCurveChart v-else :curves="curves" :current-im="currentIm" :unit="curveModel?.imUnit || 'g'" />
                     </div>
-                    <aside class="ds-legend">
+                    <aside ref="dsLegendRef" class="ds-legend">
                         <template v-if="selectedAsset?.stateProbabilities">
                             <h3>损伤概率</h3>
                             <div v-for="row in dsRows" :key="row.label" class="ds-legend-row">
@@ -736,16 +745,20 @@ onMounted(async () => {
                     </aside>
                 </div>
 
-                <div v-else-if="bottom === 'derivation'" class="derivation-flow">
-                    <p v-if="!derivation.length" class="empty-tip">完成评估后展示计算过程。</p>
-                    <div v-for="d in derivation" :key="d[0]" class="derivation-item">
-                        <span>{{ d[0] }}</span><strong>{{ d[1] }}</strong>
+                <div v-else-if="bottom === 'derivation'" class="derivation-scroll">
+                    <div ref="bottomInnerRef" class="derivation-flow">
+                        <p v-if="!derivation.length" class="empty-tip">完成评估后展示计算过程。</p>
+                        <div v-for="d in derivation" :key="d[0]" class="derivation-item">
+                            <span>{{ d[0] }}</span><strong>{{ d[1] }}</strong>
+                        </div>
                     </div>
                 </div>
 
                 <div v-else class="task-log-list">
-                    <div v-for="l in logs" :key="l.time + l.text" class="task-log">
-                        <time>{{ l.time }}</time><i></i><span>{{ l.text }}</span>
+                    <div ref="bottomInnerRef">
+                        <div v-for="l in logs" :key="l.time + l.text" class="task-log">
+                            <time>{{ l.time }}</time><i></i><span>{{ l.text }}</span>
+                        </div>
                     </div>
                 </div>
             </section>

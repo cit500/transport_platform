@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onMounted, ref } from 'vue';
 import { NConfigProvider, darkTheme } from 'naive-ui';
 import { commandThemeOverrides } from '../../theme/commandTheme.js';
 import '../../styles/command-platform.css';
@@ -28,6 +28,10 @@ onMounted(() => {
         frame = requestAnimationFrame(() => emit('resized'));
     });
     observer.observe(viewport.value);
+});
+onActivated(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => emit('resized'));
 });
 onBeforeUnmount(() => {
     observer?.disconnect();

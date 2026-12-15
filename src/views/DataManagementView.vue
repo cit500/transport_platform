@@ -1,4 +1,5 @@
 <script setup>
+defineOptions({ name: 'DataManagementView' });
 import { computed, reactive, ref, watch, onMounted } from 'vue';
 import ScreenShell from '../components/command/ScreenShell.vue';
 import CommandHeader from '../components/command/CommandHeader.vue';

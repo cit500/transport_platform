@@ -194,8 +194,11 @@ public class RoadPlanService {
                 edges.put(((Number) row.get("id")).longValue(), row);
             Map<Long, List<Map<String, Object>>> bindings = new HashMap<>();
             for (var row : jdbc.queryForList("SELECT r.road_edge_id roadEdgeId,a.id assetId,a.asset_code assetCode," +
-                    "a.asset_name assetName,a.asset_type assetType,a.service_status serviceStatus,a.longitude,a.latitude " +
+                    "a.asset_name assetName,a.asset_type assetType,a.service_status serviceStatus,a.longitude,a.latitude," +
+                    "b.design_load_ton designLoadTon,b.deck_width_m deckWidthM," +
+                    "t.vertical_clearance_m verticalClearanceM,t.horizontal_clearance_m horizontalClearanceM " +
                     "FROM asset_road_relation r JOIN transport_asset a ON a.id=r.asset_id " +
+                    "LEFT JOIN bridge_detail b ON b.asset_id=a.id LEFT JOIN tunnel_detail t ON t.asset_id=a.id " +
                     "WHERE a.service_status<>'CLOSED' AND r.road_edge_id IN (" + marks + ") ORDER BY a.id", ids.toArray()))
                 bindings.computeIfAbsent(((Number) row.get("roadEdgeId")).longValue(), k -> new ArrayList<>()).add(row);
             for (var step : path.steps()) {
