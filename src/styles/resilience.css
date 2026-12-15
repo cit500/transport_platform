@@ -19,7 +19,7 @@
     height: auto;
 }
 
-/* 左栏三面板按语义弹性分配，中间控制紧凑，上下列表可滚动 */
+/* 左栏三面板按语义弹性分配 */
 .resilience-main .heavy-left-column {
     display: flex;
     flex-direction: column;
@@ -27,18 +27,18 @@
 }
 .resilience-main .heavy-left-column > .resilience-scenario-panel {
     flex: 0 1 auto;
-    max-height: 36%;
-    min-height: 190px;
+    max-height: 39%;
+    min-height: 205px;
 }
 .resilience-main .heavy-left-column > .resilience-control-panel {
     flex: none;
 }
 .resilience-main .heavy-left-column > .resilience-queue-panel {
     flex: 1 1 auto;
-    min-height: 160px;
+    min-height: 150px;
 }
 
-/* 右栏两面板：上总评定高，下瓶颈占据剩余高度 */
+/* 右栏两面板 */
 .resilience-main .heavy-right-column {
     display: flex;
     flex-direction: column;
@@ -49,17 +49,34 @@
 }
 .resilience-main .heavy-right-column > .resilience-bottleneck-panel {
     flex: 1 1 auto;
-    min-height: 180px;
+    min-height: 170px;
 }
 
-/* 情景选择与受损资产预览 */
+/* 灾前基准概览条 + 情景与单设施 DS 微调 */
+.baseline-strip {
+    display: grid;
+    gap: 4px;
+    padding: 6px 9px;
+    margin-bottom: 7px;
+    border: 1px solid rgba(56, 217, 245, 0.28);
+    border-radius: 4px;
+    background: rgba(6, 40, 68, 0.56);
+    font-size: 12px;
+    color: #cbe7f8;
+}
+.baseline-strip-norm {
+    display: flex;
+    justify-content: space-between;
+    color: #5ee9ff;
+    font-weight: 600;
+}
 .scenario-brief {
-    margin-top: 8px;
-    padding: 7px 10px;
+    margin-top: 6px;
+    padding: 6px 9px;
     border-left: 2px solid var(--v2-cyan);
     background: rgba(13, 77, 121, 0.18);
     display: grid;
-    gap: 3px;
+    gap: 2px;
 }
 .scenario-brief strong {
     color: #e4f7ff;
@@ -69,14 +86,14 @@
 .scenario-brief span {
     color: #9ec0d4;
     font-size: 12px;
-    line-height: 1.45;
+    line-height: 1.4;
 }
 
 .scenario-asset-preview {
-    margin-top: 8px;
+    margin-top: 6px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     overflow-y: auto;
     padding-right: 3px;
 }
@@ -84,8 +101,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 5px 8px;
+    gap: 6px;
+    padding: 4px 8px;
     border: 1px solid rgba(74, 165, 208, 0.22);
     background: rgba(4, 34, 57, 0.48);
     border-radius: 4px;
@@ -97,12 +114,28 @@
     background: rgba(10, 52, 84, 0.65);
 }
 .scenario-asset-name {
-    font-size: 13px;
+    font-size: 12px;
     color: #dff3ff;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
+.ds-inline-select {
+    flex: none;
+    height: 22px;
+    padding: 0 5px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(3, 24, 42, 0.9);
+    cursor: pointer;
+}
+.ds-inline-select.ds-DS0 { color: #35da87; border: 1px solid rgba(53, 218, 135, 0.55); }
+.ds-inline-select.ds-DS1 { color: #43d9ff; border: 1px solid rgba(67, 217, 255, 0.55); }
+.ds-inline-select.ds-DS2 { color: #efd253; border: 1px solid rgba(239, 210, 83, 0.58); }
+.ds-inline-select.ds-DS3 { color: #ff9748; border: 1px solid rgba(255, 151, 72, 0.62); }
+.ds-inline-select.ds-DS4 { color: #ff5669; border: 1px solid rgba(255, 86, 105, 0.65); }
+
 .ds-pill {
     flex: none;
     padding: 2px 7px;
@@ -122,7 +155,7 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-    margin-bottom: 8px;
+    margin-bottom: 7px;
 }
 .crew-selector-label {
     font-size: 13px;
@@ -139,7 +172,7 @@
     gap: 5px;
 }
 .crew-pills button {
-    height: 30px;
+    height: 29px;
     border: 1px solid rgba(64, 162, 211, 0.32);
     border-radius: 4px;
     background: rgba(3, 30, 51, 0.78);
@@ -160,27 +193,27 @@
     display: grid;
     grid-template-columns: 1.45fr 1fr;
     gap: 8px;
-    margin-bottom: 8px;
+    margin-bottom: 7px;
 }
 .resilience-param-row .field-label {
     margin: 0;
 }
 
 .history-restore-row {
-    margin-top: 8px;
+    margin-top: 7px;
 }
 .history-restore-row select {
     width: 100%;
-    height: 32px;
+    height: 30px;
     padding: 0 8px;
     border: 1px solid rgba(64, 162, 211, 0.34);
     border-radius: 4px;
     color: #d0eaf8;
     background: rgba(3, 30, 51, 0.84);
-    font-size: 13px;
+    font-size: 12px;
 }
 
-/* 抢修排程队列 */
+/* 应急抢修排程队列 */
 .repair-queue-list {
     flex: 1 1 auto;
     min-height: 0;
@@ -194,7 +227,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 7px 9px;
+    padding: 6px 9px;
     border-left: 3px solid var(--v2-cyan);
     background: rgba(5, 36, 61, 0.6);
     border-radius: 0 4px 4px 0;
@@ -226,7 +259,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     font-size: 12px;
     color: #9ec1d6;
 }
@@ -234,29 +267,61 @@
     color: #5ce7ff;
     font-weight: 600;
 }
-.after-horizon-tag {
-    color: #ffb167;
+.unlock-badge {
+    padding: 1px 6px;
+    border-radius: 8px;
     font-size: 11px;
+    color: #f6d55c;
+    background: rgba(239, 210, 83, 0.16);
+    border: 1px solid rgba(239, 210, 83, 0.42);
 }
 
-/* 浮卡下移至状态切换条下方，避免遮挡「正常状态 / 灾后初始 / 恢复过程」 */
+/* 地图应急点图标 */
+.emergency-station-wrap {
+    background: transparent;
+    border: 0;
+}
+.emergency-station-badge {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #0ea5e9, #10b981);
+    border: 1.5px solid #ffffff;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    box-shadow: 0 0 12px rgba(16, 185, 129, 0.78);
+}
+
+/* 浮卡避开顶部两排切换条，底图图例避开左下角底图切换 */
 .resilience-map-panel .map-asset-card {
-    top: 62px !important;
+    top: 96px !important;
     left: 14px !important;
-    width: 352px !important;
+    width: 356px !important;
+}
+.resilience-map-panel .cm-map-bottom-center {
+    left: 54% !important;
 }
 
-/* 中栏地图顶部状态切换 & 底部播放浮层 */
+/* 中栏顶部双排切换条 */
+.resilience-top-hud {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
 .resilience-state-switch {
     display: flex;
     padding: 3px;
     border: 1px solid rgba(67, 217, 255, 0.5);
     border-radius: 4px;
-    background: rgba(1, 14, 29, 0.9);
+    background: rgba(1, 14, 29, 0.92);
 }
 .resilience-state-switch button {
     min-width: 102px;
-    padding: 7px 14px;
+    padding: 6px 14px;
     border: 0;
     background: transparent;
     color: var(--v2-text-muted);
@@ -270,15 +335,40 @@
 }
 .resilience-state-switch button.is-active {
     color: #fff;
-    background: linear-gradient(90deg, rgba(23, 116, 171, 0.85), rgba(27, 171, 206, 0.55));
+    background: linear-gradient(90deg, rgba(23, 116, 171, 0.88), rgba(27, 171, 206, 0.58));
     box-shadow: inset 0 -2px 0 var(--v2-cyan);
+}
+
+.resilience-roadview-switch {
+    display: flex;
+    padding: 2px;
+    border: 1px solid rgba(67, 217, 255, 0.36);
+    border-radius: 4px;
+    background: rgba(2, 18, 36, 0.88);
+}
+.resilience-roadview-switch button {
+    padding: 4px 12px;
+    border: 0;
+    background: transparent;
+    color: #9ec0d4;
+    font-size: 12px;
+    cursor: pointer;
+}
+.resilience-roadview-switch button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.resilience-roadview-switch button.is-active {
+    color: #e9fbff;
+    background: rgba(20, 102, 148, 0.72);
+    border-radius: 3px;
 }
 
 .resilience-legend-inline {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 6px 14px;
+    gap: 12px;
+    padding: 6px 12px;
     border: 1px solid rgba(63, 169, 222, 0.38);
     border-radius: 4px;
     background: rgba(1, 13, 29, 0.88);
@@ -288,16 +378,31 @@
 .resilience-legend-inline span {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     white-space: nowrap;
 }
 .resilience-legend-inline i {
-    width: 16px;
+    width: 15px;
     border-top: 3px solid;
 }
 .l-normal { border-color: #35da87 !important; }
 .l-reduced { border-color: #efd253 !important; }
 .l-blocked { border-color: #ff5669 !important; }
+.l-detour { border-color: #f6c85f !important; border-top-style: dashed !important; }
+.l-isolated { border-color: #e85dff !important; }
+.l-station {
+    display: inline-grid !important;
+    place-items: center;
+    width: 15px !important;
+    height: 15px;
+    border: 0 !important;
+    border-radius: 3px;
+    background: #10b981;
+    color: #ffffff;
+    font-style: normal;
+    font-size: 10px;
+    font-weight: 700;
+}
 
 .recovery-time-control {
     position: absolute;
@@ -308,7 +413,7 @@
     display: none;
     align-items: center;
     gap: 10px;
-    width: min(640px, 66%);
+    width: min(710px, 76%);
     padding: 8px 14px;
     border: 1px solid rgba(67, 217, 255, 0.5);
     border-radius: 6px;
@@ -333,9 +438,6 @@
     display: grid;
     place-items: center;
 }
-.play-toggle-btn:hover {
-    background: rgba(25, 112, 160, 0.88);
-}
 .recovery-time-control input[type="range"] {
     flex: 1;
     accent-color: #43d9ff;
@@ -344,9 +446,9 @@
 .recovery-readout {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     white-space: nowrap;
-    font-size: 13px;
+    font-size: 12px;
 }
 .recovery-readout strong {
     color: #f6d55c;
@@ -357,7 +459,7 @@
     font-weight: 600;
 }
 
-/* 中栏底栏自适应内容高度，不裁切 */
+/* 中栏底栏与曲线模式切换 */
 .resilience-bottom-panel {
     height: auto;
     min-height: 224px;
@@ -366,6 +468,45 @@
     flex-direction: column;
     overflow: hidden;
 }
+.resilience-bottom-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.resilience-bottom-bar .bottom-tabs {
+    flex: 1;
+}
+.curve-mode-switch {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 4px;
+}
+.curve-mode-switch button {
+    padding: 3px 10px;
+    border: 1px solid rgba(67, 217, 255, 0.35);
+    border-radius: 4px;
+    background: rgba(4, 30, 52, 0.7);
+    color: #a9cbe0;
+    font-size: 12px;
+    cursor: pointer;
+}
+.curve-mode-switch button.is-active {
+    color: #ffffff;
+    border-color: #43d9ff;
+    background: rgba(18, 92, 134, 0.8);
+}
+.curve-mode-switch select {
+    height: 25px;
+    max-width: 155px;
+    padding: 0 6px;
+    border: 1px solid rgba(67, 217, 255, 0.36);
+    border-radius: 4px;
+    background: rgba(3, 28, 48, 0.86);
+    color: #dff4ff;
+    font-size: 12px;
+}
 .resilience-bottom-body {
     flex: 1 1 auto;
     min-height: 0;
@@ -373,7 +514,7 @@
     padding-top: 6px;
 }
 
-/* OD 走廊表 */
+/* OD 走廊与两阶段甘特条 */
 .od-tab-wrap {
     display: flex;
     flex-direction: column;
@@ -416,18 +557,12 @@
     background: rgba(5, 36, 61, 0.62);
     border-radius: 0 4px 4px 0;
 }
-.od-corridor-card.is-detour {
-    border-left-color: #efd253;
-}
+.od-corridor-card.is-detour { border-left-color: #efd253; }
 .od-corridor-card.is-unreachable {
     border-left-color: #ff5669;
     background: rgba(74, 18, 32, 0.45);
 }
-.od-corridor-main {
-    min-width: 0;
-    display: grid;
-    gap: 2px;
-}
+.od-corridor-main { min-width: 0; display: grid; gap: 2px; }
 .od-corridor-main strong {
     font-size: 13px;
     color: #eaf7ff;
@@ -435,31 +570,36 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.od-corridor-main small {
-    font-size: 12px;
-    color: #96bad0;
-}
-.od-status-tag {
-    flex: none;
-    font-size: 12px;
-    font-weight: 700;
-    color: #35da87;
-}
-.od-corridor-card.is-detour .od-status-tag {
-    color: #f6d55c;
-}
-.od-corridor-card.is-unreachable .od-status-tag {
-    color: #ff6b7d;
-}
+.od-corridor-main small { font-size: 12px; color: #96bad0; }
+.od-status-tag { flex: none; font-size: 12px; font-weight: 700; color: #35da87; }
+.od-corridor-card.is-detour .od-status-tag { color: #f6d55c; }
+.od-corridor-card.is-unreachable .od-status-tag { color: #ff6b7d; }
 
-/* 抢修甘特清单 */
-.gantt-list {
-    display: grid;
+.gantt-legend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 4px;
+    font-size: 12px;
+    color: #a9cbe0;
+}
+.gantt-legend span {
+    display: inline-flex;
+    align-items: center;
     gap: 6px;
 }
+.gantt-legend i {
+    width: 14px;
+    height: 7px;
+    border-radius: 3px;
+}
+.g-emerg { background: linear-gradient(90deg, #e07c24, #f6c85f); }
+.g-perm { background: linear-gradient(90deg, #1ea8e0, #35da87); }
+
+.gantt-list { display: grid; gap: 5px; }
 .gantt-row {
     display: grid;
-    grid-template-columns: 185px 62px minmax(0, 1fr) 82px;
+    grid-template-columns: 180px 58px minmax(0, 1fr) 98px;
     align-items: center;
     gap: 10px;
     padding: 4px 6px;
@@ -467,27 +607,10 @@
     border-radius: 4px;
     cursor: pointer;
 }
-.gantt-row:hover {
-    background: rgba(12, 54, 88, 0.75);
-}
-.gantt-asset {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    font-size: 13px;
-    color: #e4f5ff;
-}
-.gantt-asset span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.gantt-crew {
-    font-size: 12px;
-    color: #5ee9ff;
-    text-align: center;
-}
+.gantt-row:hover { background: rgba(12, 54, 88, 0.75); }
+.gantt-asset { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: #e4f5ff; }
+.gantt-asset span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gantt-crew { font-size: 12px; color: #5ee9ff; text-align: center; }
 .gantt-track {
     position: relative;
     height: 14px;
@@ -495,75 +618,45 @@
     background: rgba(15, 55, 86, 0.65);
     overflow: hidden;
 }
-.gantt-horizon-line {
+.gantt-horizon-line { position: absolute; top: 0; bottom: 0; width: 1.5px; background: rgba(246, 200, 95, 0.85); z-index: 2; }
+.gantt-cursor-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #ffffff; z-index: 3; }
+.gantt-bar-emerg {
     position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 1.5px;
-    background: rgba(246, 200, 95, 0.85);
-    z-index: 2;
+    top: 2px;
+    bottom: 2px;
+    border-radius: 5px 0 0 5px;
+    background: linear-gradient(90deg, #e07c24, #f6c85f);
 }
-.gantt-cursor-line {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: #ffffff;
-    z-index: 3;
-}
-.gantt-bar {
+.gantt-bar-perm {
     position: absolute;
     top: 2px;
     bottom: 2px;
     border-radius: 5px;
-    background: linear-gradient(90deg, #27b4f5, #38e0ff);
+    background: linear-gradient(90deg, #1ea8e0, #35da87);
 }
-.gantt-bar.ds-DS4 { background: linear-gradient(90deg, #d83a52, #ff6b7d); }
-.gantt-bar.ds-DS3 { background: linear-gradient(90deg, #df6e26, #ffa24d); }
-.gantt-bar.ds-DS2 { background: linear-gradient(90deg, #cfa626, #f6d55c); }
-.gantt-days {
-    font-size: 12px;
-    color: #b7d7ea;
-    text-align: right;
-    white-space: nowrap;
-}
+.gantt-bar-perm.has-emerg { border-radius: 0 5px 5px 0; }
+.gantt-days { font-size: 12px; color: #b7d7ea; text-align: right; white-space: nowrap; }
 
-/* 右栏总评、对比差值、关键瓶颈 */
+/* 右栏 N-D-T-F 总评与关键桥隧排名 */
 .resilience-score-hero {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 10px;
+    gap: 10px;
+    padding: 7px 10px;
     border: 1px solid rgba(67, 217, 255, 0.3);
     border-radius: 6px;
     background: rgba(4, 34, 58, 0.56);
-    margin-bottom: 8px;
+    margin-bottom: 7px;
 }
-.resilience-score-main {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-.resilience-score-main span {
-    font-size: 12px;
-    color: #9ec0d5;
-}
-.resilience-score-main strong {
-    font-size: 28px;
-    line-height: 1.1;
-    color: #54eaff;
-}
-.resilience-score-meta {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
-}
+.resilience-score-main { display: flex; flex-direction: column; gap: 2px; }
+.resilience-score-main span { font-size: 12px; color: #9ec0d5; }
+.resilience-score-main strong { font-size: 26px; line-height: 1.1; color: #54eaff; }
+.resilience-score-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .resilience-level-badge {
     padding: 2px 10px;
     border-radius: 12px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
     color: #031522;
     background: #38e0ff;
@@ -571,96 +664,82 @@
 .resilience-level-badge.is-high { background: #35da87; }
 .resilience-level-badge.is-mid { background: #efd253; }
 .resilience-level-badge.is-low { background: #ff6b7d; color: #ffffff; }
-.t90-readout {
-    font-size: 12px;
-    color: #d6eefb;
-}
-.t90-readout b {
-    color: #f6d55c;
-}
+.t90-readout { font-size: 12px; color: #d6eefb; }
+.t90-readout b { color: #f6d55c; }
 
-.resilience-kpi-grid {
+.ndtf-mini-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
-    margin-bottom: 8px;
+    gap: 5px;
+    margin-bottom: 6px;
 }
-.resilience-kpi-grid div {
-    padding: 6px 8px;
+.ndtf-mini-card {
+    padding: 5px 8px;
     border: 1px solid rgba(74, 165, 208, 0.22);
     border-radius: 4px;
-    background: rgba(4, 34, 57, 0.45);
+    background: rgba(4, 34, 57, 0.48);
     display: flex;
-    align-items: baseline;
+    flex-direction: column;
+    gap: 2px;
+}
+.ndtf-mini-card span { font-size: 11px; color: #9ec0d5; }
+.ndtf-mini-card strong { font-size: 13px; color: #54eaff; }
+
+.resilience-kpi-compact {
+    display: flex;
     justify-content: space-between;
-    gap: 6px;
-}
-.resilience-kpi-grid span {
-    color: #9ec0d5;
+    padding: 5px 8px;
+    margin-bottom: 6px;
+    border: 1px solid rgba(74, 165, 208, 0.18);
+    border-radius: 4px;
+    background: rgba(4, 30, 52, 0.42);
     font-size: 12px;
+    color: #b8d8eb;
 }
-.resilience-kpi-grid strong {
-    color: #f6d55c;
-    font-size: 15px;
-    font-weight: 600;
-}
+.resilience-kpi-compact b { color: #f6d55c; }
 
 .comparison-diff-banner {
-    margin-bottom: 8px;
-    padding: 7px 9px;
+    margin-bottom: 6px;
+    padding: 6px 9px;
     border: 1px solid rgba(67, 217, 255, 0.36);
     border-radius: 4px;
     background: rgba(11, 56, 90, 0.46);
     display: grid;
-    gap: 3px;
+    gap: 2px;
     font-size: 12px;
     color: #cbe7f8;
 }
-.comparison-diff-banner strong {
-    color: #6ceaff;
-    font-size: 12px;
-}
+.comparison-diff-banner strong { color: #6ceaff; font-size: 12px; }
 .diff-pos { color: #35da87; font-weight: 700; }
 .diff-neg { color: #ff8066; font-weight: 700; }
 
-.resilience-save-btn {
-    width: 100%;
-    height: 36px;
-    font-size: 14px;
-}
+.resilience-save-btn { width: 100%; height: 34px; font-size: 14px; }
 
-/* 关键瓶颈与抢修建议 */
+/* N-1 关键桥隧识别 */
 .bottleneck-list {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     display: grid;
     align-content: start;
-    gap: 7px;
+    gap: 6px;
     padding-right: 3px;
 }
 .bottleneck-item {
     display: grid;
-    gap: 4px;
-    padding: 8px 10px;
-    border-left: 3px solid #ff9748;
+    gap: 3px;
+    padding: 7px 9px;
+    border-left: 3px solid #38e0ff;
     background: rgba(5, 36, 61, 0.62);
     border-radius: 0 4px 4px 0;
     cursor: pointer;
     transition: background-color 0.15s ease;
 }
+.bottleneck-item.is-critical { border-left-color: #ff5669; }
+.bottleneck-item.is-warn { border-left-color: #ff9748; }
 .bottleneck-item:hover,
-.bottleneck-item.is-selected {
-    background: rgba(15, 68, 108, 0.82);
-}
-.bottleneck-item.ds-DS4 { border-left-color: #ff5669; }
-.bottleneck-item.ds-DS2 { border-left-color: #efd253; }
-.bottleneck-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
+.bottleneck-item.is-selected { background: rgba(15, 68, 108, 0.82); }
+.bottleneck-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bottleneck-head strong {
     font-size: 13px;
     color: #eaf7ff;
@@ -668,15 +747,5 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.bottleneck-impact {
-    flex: none;
-    font-size: 12px;
-    color: #5ee9ff;
-    font-weight: 600;
-}
-.bottleneck-advice {
-    margin: 0;
-    font-size: 12px;
-    line-height: 1.45;
-    color: #b4d4e7;
-}
+.bottleneck-impact { flex: none; font-size: 12px; color: #ff8c61; font-weight: 700; }
+.bottleneck-advice { margin: 0; font-size: 12px; line-height: 1.4; color: #b4d4e7; }

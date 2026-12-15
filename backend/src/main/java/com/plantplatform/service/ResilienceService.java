@@ -12,13 +12,14 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
- * 路网韧性评估引擎（对齐方法线 B：四阶段 + 三维度动态矩形积分）。
+ * 路网韧性评估引擎（N-D-T + F 三维指标 + 应急可达两阶段抢修 + N-1 关键桥隧识别）。
  *
  * <ul>
- *   <li>阶段 1（灾前基准）：按现役桥隧绑定路段与代表性跨区 OD 走廊建立连通性与 1.5×t0 冗余基准；</li>
- *   <li>阶段 2（灾后初始）：由已保存灾害评估任务或内置典型情景注入 DS0–DS4 损伤并映射路段能力；</li>
- *   <li>阶段 3（抢修排程）：按施工队数量与排序策略（criticality_first / duration_asc / severity_desc）动态派工；</li>
- *   <li>阶段 4（动态积分）：沿完成事件时间轴右连续矩形积分求解 FR、FS、FD、FT 与 T90，识别单设施抢修瓶颈并汇总区县指标。</li>
+ *   <li>N(t)（路网结构）：0.5 × 最大连通分量节点占比 C(t)/C0 + 0.5 × 代表点距离效率 E(t)/E0；</li>
+ *   <li>D(t)（路网冗余）：1.5×t0 有效备选绕行通道比例相对灾前保持率；</li>
+ *   <li>T(t)（交通服务）：需求加权可达率 P_cab(t) × 通行效率 Φ(t)；</li>
+ *   <li>F(t) = (N(t) + D(t) + T(t)) / 3，灾前基准均归一化为 1.0（100%）；</li>
+ *   <li>两阶段抢修：DS3 应急抢通 7 天（红→黄限行）/ 永久 90(桥) 或 120(隧) 天；DS4 应急抢通 15 天 / 永久 180(桥) 或 240(隧) 天。</li>
  * </ul>
  */
 @Service
@@ -29,6 +30,7 @@ public class ResilienceService {
     private static final double REDUNDANCY_FACTOR = 1.5;
     private static final double T90_THRESHOLD = 0.90;
     private static final int MAX_OD_COUNT = 24;
+    private static final int MAX_OVERLAY_EDGES = 320;
 
     private final JdbcTemplate jdbc;
     private final AnalysisStore store;
@@ -44,25 +46,31 @@ public class ResilienceService {
         this.roadGraphService = roadGraphService;
     }
 
-    // ------------------------------------------------------------------ 数据结构与参数表
+    // ------------------------------------------------------------------ 损伤等级与工期映射表
 
     private record DsSpec(int dsIndex, double eta, double gammaV, double multiplier, String passStatus,
-                          boolean blocked, int bridgeDays, int tunnelDays) {
+                          boolean blocked, int bridgeEmergencyDays, int tunnelEmergencyDays,
+                          int bridgeDays, int tunnelDays) {
         int durationDays(String assetType) {
             return "TUNNEL".equalsIgnoreCase(assetType) ? tunnelDays : bridgeDays;
+        }
+
+        int emergencyDays(String assetType) {
+            return "TUNNEL".equalsIgnoreCase(assetType) ? tunnelEmergencyDays : bridgeEmergencyDays;
         }
     }
 
     private static final DsSpec[] DS_SPECS = {
-            new DsSpec(0, 1.00, 1.00, 1.00, "PASS", false, 0, 0),
-            new DsSpec(1, 0.95, 0.90, 1.0 / 0.90, "PASS", false, 7, 10),
-            new DsSpec(2, 0.80, 0.60, 1.0 / 0.60, "CONDITIONAL", false, 30, 45),
-            new DsSpec(3, 0.50, 0.00, Double.POSITIVE_INFINITY, "BLOCKED", true, 90, 120),
-            new DsSpec(4, 0.00, 0.00, Double.POSITIVE_INFINITY, "BLOCKED", true, 240, 300)
+            new DsSpec(0, 1.00, 1.00, 1.00, "PASS", false, 0, 0, 0, 0),
+            new DsSpec(1, 0.95, 0.90, 1.0 / 0.90, "PASS", false, 0, 0, 7, 10),
+            new DsSpec(2, 0.80, 0.60, 1.0 / 0.60, "CONDITIONAL", false, 0, 0, 30, 45),
+            new DsSpec(3, 0.50, 0.00, Double.POSITIVE_INFINITY, "BLOCKED", true, 7, 7, 90, 120),
+            new DsSpec(4, 0.00, 0.00, Double.POSITIVE_INFINITY, "BLOCKED", true, 15, 15, 180, 240)
     };
 
     private record AssetInfo(long assetId, String assetCode, String assetName, String assetType,
-                             String regionCode, double longitude, double latitude, List<Long> edgeIds) {}
+                             String regionCode, double longitude, double latitude,
+                             List<Long> edgeIds, List<Long> accessNodeIds) {}
 
     private record BoundEdge(long roadEdgeId, String roadName, String roadRef, String roadClass,
                              double lengthM, long fromNodeId, long toNodeId, String regionCode,
@@ -74,30 +82,93 @@ public class ResilienceService {
                           double baselineTime, List<Long> baselineEdgeIds, Set<Long> baselineAssetIds,
                           boolean hasBaselineAlt) {}
 
-    private record NetworkCache(String graphBuiltAt, RoadGraphService.Graph graph,
-                                List<AssetInfo> assets, Map<Long, AssetInfo> assetById,
-                                Map<Long, BoundEdge> boundEdgeById, Map<Long, List<Long>> assetIdsByEdge,
-                                List<OdSpec> odCorridors, double totalDemand, int baselineAltCount) {}
-
-    private record OdRuntime(OdSpec spec, boolean reachable, double travelTime,
-                             double detourRatio, double efficiency, boolean hasAlt) {}
-
-    private record Snapshot(double fs, double fd, double ft, double fr,
-                            double accessibilityRate, double efficiency,
-                            int altCount, List<OdRuntime> odRuntimes) {}
-
-    private record ScheduledTask(int rank, AssetInfo asset, int dsIndex, int crewId,
-                                 int startDay, int finishDay, int durationDay,
-                                 int affectedOdCount, double affectedDemand,
-                                 double impactScore, String statusAtHorizon) {}
+    private record EmergencyStation(String stationId, String label, long nodeId,
+                                    double longitude, double latitude) {}
 
     private record DemoPreset(String scenarioId, String name, String description, Map<Long, Integer> dsByAssetId) {}
+
+    private record OdRuntime(OdSpec spec, boolean reachable, double travelTime,
+                             double detourRatio, double efficiency, boolean hasAlt,
+                             List<Long> edgeIds) {}
+
+    private record Snapshot(double n, double d, double t, double f,
+                            double lccRatio, double distEffRatio,
+                            double accessibilityRate, double efficiency,
+                            int altCount, List<OdRuntime> odRuntimes,
+                            Set<Long> isolatedEdgeIds,
+                            Set<Long> detourEdgeIds,
+                            Set<Long> blockedOdEdgeIds) {}
+
+    private record ScheduledTask(int rank, AssetInfo asset, int dsIndex, int crewId,
+                                 int startDay, Integer emergencyOpenDay, int finishDay,
+                                 int emergencyDays, int durationDay,
+                                 boolean unlockedByEmergencyPass,
+                                 int affectedOdCount, double impactDropPct,
+                                 String statusAtHorizon) {}
+
+    /**
+     * 紧凑原语图拓扑（供高频 BFS 连通分量与 20 代表点 Dijkstra 使用，不改变 PathFinder 原有契约）。
+     */
+    private record CompactGraph(int nodeCount, long[] nodeIds, Map<Long, Integer> nodeToIdx,
+                                int[] edgeFromIdx, int[] edgeToIdx, long[] edgeIds,
+                                double[] edgeLenM, int[][] adjEdgeIdx, int[][] adjNeighborIdx) {}
+
+    private record NetworkCache(String graphBuiltAt, RoadGraphService.Graph graph,
+                                CompactGraph compact,
+                                List<AssetInfo> assets, Map<Long, AssetInfo> assetById,
+                                Map<Long, BoundEdge> boundEdgeById, Map<Long, List<Long>> assetIdsByEdge,
+                                Map<Long, List<Long>> allEdgeNodesByEdgeId,
+                                List<EmergencyStation> emergencyStations,
+                                int[] hubNodeIndices, int lcc0Size, double e0Sum,
+                                List<OdSpec> odCorridors, double totalDemand, int baselineAltCount,
+                                List<Map<String, Object>> criticalAssets,
+                                Map<Long, Map<String, Object>> criticalByAssetId) {}
+
+    // ------------------------------------------------------------------ 预置基础配置
+
+    private record StationDef(String stationId, String label, double lon, double lat) {}
+
+    // 参考 模块开发/RoadNet8786/app/config/ae_point_set.json 预置重庆 6 处片区救援点 + 1 处两江核心点
+    private static final List<StationDef> STATION_DEFS = List.of(
+            new StationDef("ST-LJ", "两江中心应急点", 106.5840, 29.6150),
+            new StationDef("ST-SPB", "沙坪坝西永", 106.3861102, 29.6039641),
+            new StationDef("ST-JJ-WT", "江津吴滩", 106.0619153, 29.2455898),
+            new StationDef("ST-FL", "涪陵城区", 107.3274646, 29.6492777),
+            new StationDef("ST-WZ", "万州天津路", 108.4015859, 30.7566435),
+            new StationDef("ST-YY", "云阳云江大道", 108.6984342, 30.9263624),
+            new StationDef("ST-QJ", "黔江交通路", 108.7686344, 29.5330917)
+    );
+
+    private record HubDef(String label, double lon, double lat) {}
+
+    private static final List<HubDef> HUB_DEFS = List.of(
+            new HubDef("渝中解放碑", 106.577, 29.557),
+            new HubDef("南岸南坪", 106.571, 29.526),
+            new HubDef("两江观音桥", 106.535, 29.575),
+            new HubDef("九龙坡杨家坪", 106.512, 29.506),
+            new HubDef("沙坪坝三峡广场", 106.462, 29.541),
+            new HubDef("大渡口城区", 106.482, 29.484),
+            new HubDef("巴南鱼洞", 106.516, 29.383),
+            new HubDef("璧山城区", 106.228, 29.592),
+            new HubDef("两江礼嘉", 106.493, 29.662),
+            new HubDef("两江龙兴", 106.795, 29.690),
+            new HubDef("南岸茶园", 106.652, 29.498),
+            new HubDef("北碚城区", 106.396, 29.805),
+            new HubDef("两江空港", 106.641, 29.729),
+            new HubDef("江津几江", 106.259, 29.290),
+            new HubDef("永川城区", 105.927, 29.356),
+            new HubDef("合川城区", 106.276, 29.972),
+            new HubDef("长寿城区", 107.075, 29.858),
+            new HubDef("涪陵城区", 107.390, 29.703),
+            new HubDef("万州城区", 108.382, 30.811),
+            new HubDef("开州城区", 108.393, 31.161)
+    );
 
     private static final List<DemoPreset> DEMO_PRESETS = List.of(
             new DemoPreset(
                     "demo-central-quake",
                     "主城跨江强震情景（默认）",
-                    "模拟主城跨江通道与中梁山走廊受强震影响：4座骨干桥隧重度破坏阻断（DS3），2座跨江桥梁中度降效（DS2），2座轻度受损（DS1）。",
+                    "模拟主城跨江走廊与中梁山通道受强震影响：4座骨干桥隧重度阻断（DS3），2座跨江桥梁中度降效（DS2），2座轻度受损（DS1）。",
                     Map.of(
                             9L, 3,   // 重庆长江大桥
                             10L, 3,  // 鹅公岩大桥
@@ -114,7 +185,7 @@ public class ResilienceService {
             new DemoPreset(
                     "demo-corridor-extreme",
                     "极端跨江+穿山复合震害情景",
-                    "模拟主城至渝东北联动极端震害：核心跨江桥梁与中梁山隧道出现严重毁坏（DS4），多条东西向隧道与桥梁同步阻断或限速。",
+                    "模拟极端震害叠加影响：核心跨江大桥与中梁山隧道严重毁坏（DS4），多条东西向隧道与跨江通道同步阻断或限行。",
                     Map.of(
                             9L, 4,   // 重庆长江大桥
                             6L, 4,   // 重庆中梁山隧道
@@ -193,6 +264,10 @@ public class ResilienceService {
                 .filter(t -> "SUCCESS".equals(String.valueOf(t.get("status"))))
                 .toList());
 
+        out.put("emergencyStations", emergencyStationMaps(net));
+        out.put("criticalAssets", net.criticalAssets());
+        out.put("baseline", baselineSummaryMap(net));
+
         out.put("defaults", Map.of(
                 "scenarioId", DEMO_PRESETS.get(0).scenarioId(),
                 "crews", 3,
@@ -201,7 +276,7 @@ public class ResilienceService {
                 "priority", "criticality_first"
         ));
         out.put("priorities", List.of(
-                Map.of("value", "criticality_first", "label", "关键通道影响优先"),
+                Map.of("value", "criticality_first", "label", "关键影响优先"),
                 Map.of("value", "duration_asc", "label", "短工期优先"),
                 Map.of("value", "severity_desc", "label", "重损优先")
         ));
@@ -220,6 +295,8 @@ public class ResilienceService {
         }
         netStats.put("assetCount", net.assets().size());
         netStats.put("odCount", net.odCorridors().size());
+        netStats.put("hubCount", net.hubNodeIndices().length);
+        netStats.put("emergencyStationCount", net.emergencyStations().size());
         out.put("network", netStats);
         return out;
     }
@@ -236,7 +313,7 @@ public class ResilienceService {
         int horizonDay = Math.max(30, Math.min(720, toInt(safeInput.get("horizonDay"), 180)));
         String priority = normalizePriority(text(safeInput.get("priority"), "criticality_first"));
 
-        // 1. 解析灾后初始损伤情景（支持联动灾害任务或内置演示情景）
+        // 1. 解析灾后初始损伤情景 + 支持单设施 DS0–DS4 微调覆盖
         Long disasterTaskId = safeInput.get("disasterTaskId") == null || String.valueOf(safeInput.get("disasterTaskId")).isBlank()
                 ? null : toLong(safeInput.get("disasterTaskId"), 0L);
         String requestedScenarioId = text(safeInput.get("scenarioId"), DEMO_PRESETS.get(0).scenarioId());
@@ -259,122 +336,65 @@ public class ResilienceService {
             initialDsMap = mapPresetToInServiceAssets(preset, net);
         }
 
-        // 规范化全库在役资产初始 DS（缺省视为 DS0）
         Map<Long, Integer> postDsMap = new LinkedHashMap<>();
         for (AssetInfo asset : net.assets()) {
             int ds = Math.max(0, Math.min(4, initialDsMap.getOrDefault(asset.assetId(), 0)));
             postDsMap.put(asset.assetId(), ds);
         }
 
-        // 2. 计算灾后初始快照 (t = 0)
+        int overrideCount = 0;
+        if (safeInput.get("assetOverrides") instanceof Map<?, ?> overrides) {
+            for (Map.Entry<?, ?> entry : overrides.entrySet()) {
+                long aid = toLong(entry.getKey(), 0L);
+                if (!postDsMap.containsKey(aid) || entry.getValue() == null) continue;
+                int customDs = entry.getValue() instanceof Number n
+                        ? Math.max(0, Math.min(4, n.intValue()))
+                        : parseDsIndex(String.valueOf(entry.getValue()), -1);
+                if (!Objects.equals(postDsMap.get(aid), customDs)) {
+                    postDsMap.put(aid, customDs);
+                    overrideCount++;
+                }
+            }
+        }
+
+        // 2. 灾后初始快照 (t = 0)
         Snapshot postSnapshot = evaluateSnapshot(postDsMap, net);
 
-        // 3. 反事实单设施提前修复瓶颈分析 + 抢修影响度统计
-        List<Map<String, Object>> bottlenecks = new ArrayList<>();
-        Map<Long, Integer> assetRestoredOdMap = new LinkedHashMap<>();
-        Map<Long, Double> assetImpactedDemandMap = new LinkedHashMap<>();
-
-        for (AssetInfo asset : net.assets()) {
-            int ds = postDsMap.getOrDefault(asset.assetId(), 0);
-            if (ds <= 0) continue;
-
-            // 统计基准路网经过该资产的 OD 与需求
-            int traversedOdCount = 0;
-            double traversedDemand = 0;
-            for (OdSpec od : net.odCorridors()) {
-                if (od.baselineAssetIds().contains(asset.assetId())) {
-                    traversedOdCount++;
-                    traversedDemand += od.demandVehH();
-                }
-            }
-
-            // 反事实：仅把该设施恢复到 DS0
-            Map<Long, Integer> singleFixMap = new LinkedHashMap<>(postDsMap);
-            singleFixMap.put(asset.assetId(), 0);
-            Snapshot fixSnapshot = evaluateSnapshot(singleFixMap, net);
-
-            int restoredOdCount = 0;
-            double timeSavedSum = 0;
-            double baseComparableSum = 0;
-            for (int i = 0; i < net.odCorridors().size(); i++) {
-                OdRuntime before = postSnapshot.odRuntimes().get(i);
-                OdRuntime after = fixSnapshot.odRuntimes().get(i);
-                if (!before.reachable() && after.reachable()) {
-                    restoredOdCount++;
-                }
-                if (before.reachable() && after.reachable()) {
-                    timeSavedSum += Math.max(0.0, before.travelTime() - after.travelTime());
-                    baseComparableSum += before.travelTime();
-                }
-            }
-            double timeSavedPct = baseComparableSum > 0 ? round2(timeSavedSum * 100.0 / baseComparableSum) : 0.0;
-            double frGainPct = round2((fixSnapshot.fr() - postSnapshot.fr()) * 100.0);
-            double impactScore = restoredOdCount * 10000.0 + frGainPct * 200.0 + traversedDemand * 0.05 + timeSavedPct * 10.0;
-
-            assetRestoredOdMap.put(asset.assetId(), Math.max(restoredOdCount, traversedOdCount));
-            assetImpactedDemandMap.put(asset.assetId(), traversedDemand + restoredOdCount * 500.0);
-
-            String advice;
-            if (restoredOdCount > 0) {
-                advice = String.format("优先抢修可恢复 %d 组中断 OD，综合功能提升 +%.1f%%", restoredOdCount, Math.max(0.0, frGainPct));
-            } else if (timeSavedPct > 0.1 || frGainPct > 0.1) {
-                advice = String.format("抢修后可缩短相关走廊绕行 %.1f%%，功能提升 +%.1f%%", timeSavedPct, Math.max(0.0, frGainPct));
-            } else if (traversedOdCount > 0) {
-                advice = String.format("承载 %d 条监测走廊（%.0f veh/h），建议纳入优先序列", traversedOdCount, traversedDemand);
-            } else {
-                advice = String.format("%s 受损（DS%d），建议按区域保通顺序排期修复", asset.assetName(), ds);
-            }
-
-            Map<String, Object> bn = new LinkedHashMap<>();
-            bn.put("assetId", asset.assetId());
-            bn.put("assetCode", asset.assetCode());
-            bn.put("assetName", asset.assetName());
-            bn.put("assetType", asset.assetType());
-            bn.put("regionCode", asset.regionCode());
-            bn.put("longitude", asset.longitude());
-            bn.put("latitude", asset.latitude());
-            bn.put("damageState", "DS" + ds);
-            bn.put("dsIndex", ds);
-            bn.put("restoredOdCount", restoredOdCount);
-            bn.put("affectedOdCount", Math.max(restoredOdCount, traversedOdCount));
-            bn.put("timeSavedPct", timeSavedPct);
-            bn.put("frGainPct", frGainPct);
-            bn.put("impactScore", round2(impactScore));
-            bn.put("advice", advice);
-            bottlenecks.add(bn);
-        }
-        bottlenecks.sort(Comparator
-                .comparingDouble((Map<String, Object> m) -> toDouble(m.get("impactScore"), 0)).reversed()
-                .thenComparing(Comparator.comparingInt((Map<String, Object> m) -> toInt(m.get("dsIndex"), 0)).reversed())
-                .thenComparingLong(m -> toLong(m.get("assetId"), 0)));
-
-        // 4. 多施工队抢修排程
-        List<ScheduledTask> tasks = scheduleRepairs(net, postDsMap, bottlenecks, crews, startDay, horizonDay, priority);
+        // 3. 应急可达约束下的两阶段抢修排程
+        List<ScheduledTask> tasks = scheduleRepairs(net, postDsMap, crews, startDay, horizonDay, priority);
         Map<Long, ScheduledTask> taskByAssetId = new LinkedHashMap<>();
         for (ScheduledTask task : tasks) {
             taskByAssetId.put(task.asset().assetId(), task);
         }
 
-        // 5. 构建时间轴并计算每个事件点的三维功能指标
+        // 4. 事件驱动时间轴（t=0，各抢通日，各永久完工日，horizonDay）
         TreeSet<Integer> eventDays = new TreeSet<>();
         eventDays.add(0);
         eventDays.add(horizonDay);
         for (ScheduledTask t : tasks) {
+            if (t.emergencyOpenDay() != null) eventDays.add(t.emergencyOpenDay());
             eventDays.add(t.finishDay());
         }
         int fullCompletionDay = tasks.stream().mapToInt(ScheduledTask::finishDay).max().orElse(0);
 
         List<Map<String, Object>> fullTimeline = new ArrayList<>();
         Map<String, List<Map<String, Object>>> odSnapshotsByDay = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> corridorOverlaysByDay = new LinkedHashMap<>();
+        Map<String, List<Long>> isolatedEdgeIdsByDay = new LinkedHashMap<>();
+        Set<Long> geometryRequestEdgeIds = new LinkedHashSet<>(net.boundEdgeById().keySet());
         Snapshot horizonSnapshot = postSnapshot;
 
         for (int day : eventDays) {
             Map<Long, Integer> dsAtDay = new LinkedHashMap<>(postDsMap);
             List<Long> completedAssetIds = new ArrayList<>();
+            List<Long> emergencyAssetIds = new ArrayList<>();
             for (ScheduledTask task : tasks) {
                 if (task.finishDay() <= day) {
                     dsAtDay.put(task.asset().assetId(), 0);
                     completedAssetIds.add(task.asset().assetId());
+                } else if (task.dsIndex() >= 3 && task.emergencyOpenDay() != null && task.emergencyOpenDay() <= day) {
+                    dsAtDay.put(task.asset().assetId(), 2); // 抢通后按 DS2 限行开放（黄灯）
+                    emergencyAssetIds.add(task.asset().assetId());
                 }
             }
             Snapshot snap = day == 0 ? postSnapshot : evaluateSnapshot(dsAtDay, net);
@@ -384,15 +404,19 @@ public class ResilienceService {
             Map<String, Object> point = new LinkedHashMap<>();
             point.put("day", day);
             point.put("timeH", day * 24);
-            point.put("fs", round4(snap.fs()));
-            point.put("fd", round4(snap.fd()));
-            point.put("ft", round4(snap.ft()));
-            point.put("fr", round4(snap.fr()));
-            point.put("functionRetentionRate", round4(snap.fr()));
+            point.put("n", round4(snap.n()));
+            point.put("d", round4(snap.d()));
+            point.put("t", round4(snap.t()));
+            point.put("f", round4(snap.f()));
+            point.put("lccRatio", round4(snap.lccRatio()));
+            point.put("distEffRatio", round4(snap.distEffRatio()));
             point.put("accessibilityRate", round4(snap.accessibilityRate()));
             point.put("efficiencyRate", round4(snap.efficiency()));
+            point.put("functionRetentionRate", round4(snap.f()));
+            point.put("emergencyOpenedCount", emergencyAssetIds.size());
             point.put("completedCount", completedAssetIds.size());
             point.put("remainingCount", remaining);
+            point.put("emergencyAssetIds", emergencyAssetIds);
             point.put("completedAssetIds", completedAssetIds);
             fullTimeline.add(point);
 
@@ -406,29 +430,42 @@ public class ResilienceService {
                     item.put("detourRatio", rt.reachable() ? round3(rt.detourRatio()) : null);
                     odSnapList.add(item);
                 }
-                odSnapshotsByDay.put(String.valueOf(day), odSnapList);
+                String dayKey = String.valueOf(day);
+                odSnapshotsByDay.put(dayKey, odSnapList);
+
+                List<Long> detourEdges = snap.detourEdgeIds().stream().limit(MAX_OVERLAY_EDGES).toList();
+                List<Long> blockedOdEdges = snap.blockedOdEdgeIds().stream().limit(MAX_OVERLAY_EDGES).toList();
+                List<Long> isoEdges = snap.isolatedEdgeIds().stream().limit(MAX_OVERLAY_EDGES).toList();
+
+                geometryRequestEdgeIds.addAll(detourEdges);
+                geometryRequestEdgeIds.addAll(blockedOdEdges);
+                geometryRequestEdgeIds.addAll(isoEdges);
+
+                corridorOverlaysByDay.put(dayKey, Map.of(
+                        "detourEdgeIds", detourEdges,
+                        "blockedEdgeIds", blockedOdEdges
+                ));
+                isolatedEdgeIdsByDay.put(dayKey, isoEdges);
             }
         }
 
-        // 评价窗口内时间轴 [0, horizonDay]
         List<Map<String, Object>> windowTimeline = fullTimeline.stream()
                 .filter(p -> toInt(p.get("day"), 0) <= horizonDay)
                 .toList();
 
-        // 右连续矩形积分（严格在 [0, horizonDay] 内积分）
-        double fsAvg = integrateMetric(fullTimeline, "fs", horizonDay);
-        double fdAvg = integrateMetric(fullTimeline, "fd", horizonDay);
-        double ftAvg = integrateMetric(fullTimeline, "ft", horizonDay);
-        double frAvg = integrateMetric(fullTimeline, "fr", horizonDay);
+        // 右连续矩形积分 [0, horizonDay]
+        double nAvg = integrateMetric(fullTimeline, "n", horizonDay);
+        double dAvg = integrateMetric(fullTimeline, "d", horizonDay);
+        double tAvg = integrateMetric(fullTimeline, "t", horizonDay);
+        double fAvg = integrateMetric(fullTimeline, "f", horizonDay);
 
-        double resilienceScore = round2(frAvg * 100.0);
+        double resilienceScore = round2(fAvg * 100.0);
         String resilienceLevel = classifyResilienceLevel(resilienceScore);
-
         Integer t90Day = findFirstThresholdDay(windowTimeline, T90_THRESHOLD);
         Integer t90ObservedDay = findFirstThresholdDay(fullTimeline, T90_THRESHOLD);
         boolean t90Reached = t90Day != null;
 
-        // 6. 组装输出：道路列表、设施列表、任务队列、OD 初始明细
+        // 5. 组装绑定路段、设施、抢修队列、单座恢复曲线、OD 与 N-1 关键桥隧
         List<Map<String, Object>> roadList = new ArrayList<>();
         int blockedRoadCount = 0;
         int reducedRoadCount = 0;
@@ -462,6 +499,7 @@ public class ResilienceService {
         }
 
         List<Map<String, Object>> assetResults = new ArrayList<>();
+        Map<String, Object> assetCurves = new LinkedHashMap<>();
         int damagedAssetCount = 0;
         for (AssetInfo asset : net.assets()) {
             int ds = postDsMap.getOrDefault(asset.assetId(), 0);
@@ -479,17 +517,39 @@ public class ResilienceService {
             if (task != null) {
                 item.put("crewId", task.crewId());
                 item.put("startDay", task.startDay());
+                item.put("emergencyOpenDay", task.emergencyOpenDay());
+                item.put("emergencyDays", task.emergencyDays());
                 item.put("finishDay", task.finishDay());
                 item.put("durationDay", task.durationDay());
+                item.put("unlockedByEmergencyPass", task.unlockedByEmergencyPass());
                 item.put("statusAtHorizon", task.statusAtHorizon());
                 item.put("affectedOdCount", task.affectedOdCount());
+                List<Map<String, Object>> singleCurve = buildSingleAssetCurve(task, horizonDay);
+                item.put("recoveryCurve", singleCurve);
+                assetCurves.put(String.valueOf(asset.assetId()), Map.of(
+                        "assetId", asset.assetId(),
+                        "assetName", asset.assetName(),
+                        "assetType", asset.assetType(),
+                        "damageState", "DS" + ds,
+                        "startDay", task.startDay(),
+                        "emergencyOpenDay", task.emergencyOpenDay() == null ? -1 : task.emergencyOpenDay(),
+                        "finishDay", task.finishDay(),
+                        "points", singleCurve
+                ));
             } else {
                 item.put("crewId", null);
                 item.put("startDay", null);
+                item.put("emergencyOpenDay", null);
+                item.put("emergencyDays", 0);
                 item.put("finishDay", 0);
                 item.put("durationDay", 0);
+                item.put("unlockedByEmergencyPass", false);
                 item.put("statusAtHorizon", "intact");
                 item.put("affectedOdCount", 0);
+                item.put("recoveryCurve", List.of(
+                        Map.of("day", 0, "value", 1.0, "stage", "完好"),
+                        Map.of("day", horizonDay, "value", 1.0, "stage", "完好")
+                ));
             }
             assetResults.add(item);
         }
@@ -509,9 +569,13 @@ public class ResilienceService {
             row.put("dsIndex", task.dsIndex());
             row.put("crewId", task.crewId());
             row.put("startDay", task.startDay());
+            row.put("emergencyOpenDay", task.emergencyOpenDay());
+            row.put("emergencyDays", task.emergencyDays());
             row.put("finishDay", task.finishDay());
             row.put("durationDay", task.durationDay());
+            row.put("unlockedByEmergencyPass", task.unlockedByEmergencyPass());
             row.put("affectedOdCount", task.affectedOdCount());
+            row.put("impactDropPct", task.impactDropPct());
             row.put("roadEdgeIds", task.asset().edgeIds());
             row.put("statusAtHorizon", task.statusAtHorizon());
             taskList.add(row);
@@ -543,7 +607,10 @@ public class ResilienceService {
             odResultList.add(row);
         }
 
-        // 7. 计算各区县与全市真实指标（移除伪随机 hashCode）
+        // 批量补齐多视角叠加边几何
+        Map<String, List<List<Double>>> edgeGeometries = loadEdgeGeometries(geometryRequestEdgeIds, net);
+
+        // 6. 真实区县与 CHONGQING 汇总指标（适配首页雷达图与区县着色契约）
         List<Map<String, Object>> regionMetrics = computeRegionMetrics(
                 net, postDsMap, taskByAssetId, postSnapshot, horizonSnapshot,
                 resilienceScore, horizonDay);
@@ -560,6 +627,7 @@ public class ResilienceService {
         result.put("scenarioId", scenarioId);
         result.put("scenarioName", scenarioName);
         result.put("disasterTaskId", disasterTaskId);
+        result.put("overrideCount", overrideCount);
         result.put("params", Map.of(
                 "crews", crews,
                 "startDay", startDay,
@@ -567,20 +635,26 @@ public class ResilienceService {
                 "priority", priority
         ));
 
+        result.put("baseline", baselineSummaryMap(net));
+        result.put("emergencyStations", emergencyStationMaps(net));
+        result.put("criticalAssets", net.criticalAssets());
+
         result.put("resilienceScore", resilienceScore);
         result.put("resilienceLevel", resilienceLevel);
-        result.put("fsAvg", round4(fsAvg));
-        result.put("fdAvg", round4(fdAvg));
-        result.put("ftAvg", round4(ftAvg));
-        result.put("frAvg", round4(frAvg));
-        result.put("postFs", round4(postSnapshot.fs()));
-        result.put("postFd", round4(postSnapshot.fd()));
-        result.put("postFt", round4(postSnapshot.ft()));
-        result.put("postFr", round4(postSnapshot.fr()));
+        result.put("nAvg", round4(nAvg));
+        result.put("dAvg", round4(dAvg));
+        result.put("tAvg", round4(tAvg));
+        result.put("fAvg", round4(fAvg));
+        result.put("postN", round4(postSnapshot.n()));
+        result.put("postD", round4(postSnapshot.d()));
+        result.put("postT", round4(postSnapshot.t()));
+        result.put("postF", round4(postSnapshot.f()));
+        result.put("postLccRatio", round4(postSnapshot.lccRatio()));
+        result.put("postDistEffRatio", round4(postSnapshot.distEffRatio()));
         result.put("accessibilityRate", round4(postSnapshot.accessibilityRate()));
         result.put("postAccessibilityRate", round4(postSnapshot.accessibilityRate()));
         result.put("efficiencyRate", round4(postSnapshot.efficiency()));
-        result.put("functionRetentionRate", round4(postSnapshot.fr()));
+        result.put("functionRetentionRate", round4(postSnapshot.f()));
 
         result.put("t90Day", t90Day);
         result.put("t90Reached", t90Reached);
@@ -601,11 +675,14 @@ public class ResilienceService {
         result.put("timeline", windowTimeline);
         result.put("fullTimeline", fullTimeline);
         result.put("tasks", taskList);
+        result.put("assetCurves", assetCurves);
         result.put("odResults", odResultList);
         result.put("odSnapshotsByDay", odSnapshotsByDay);
         result.put("assets", assetResults);
         result.put("roads", roadList);
-        result.put("bottlenecks", bottlenecks);
+        result.put("edgeGeometries", edgeGeometries);
+        result.put("corridorOverlaysByDay", corridorOverlaysByDay);
+        result.put("isolatedEdgeIdsByDay", isolatedEdgeIdsByDay);
         result.put("regionMetrics", regionMetrics);
         return result;
     }
@@ -655,7 +732,7 @@ public class ResilienceService {
         return store.result(id, "RESILIENCE");
     }
 
-    // ------------------------------------------------------------------ 图与 OD 缓存构建
+    // ------------------------------------------------------------------ 基准图缓存、代表点、应急点、N-1 关键识别
 
     private NetworkCache ensureNetwork() {
         RoadGraphService.Graph graph = roadGraphService.graph();
@@ -674,6 +751,8 @@ public class ResilienceService {
     }
 
     private NetworkCache buildNetworkCache(RoadGraphService.Graph graph) {
+        CompactGraph compact = buildCompactGraph(graph);
+
         List<Map<String, Object>> assetRows = jdbc.queryForList("""
                 SELECT id assetId, asset_code assetCode, asset_name assetName, asset_type assetType,
                        region_code regionCode, longitude, latitude
@@ -693,14 +772,19 @@ public class ResilienceService {
 
         Map<Long, List<Long>> edgesByAsset = new LinkedHashMap<>();
         Map<Long, List<Long>> assetIdsByEdge = new LinkedHashMap<>();
+        Map<Long, Set<Long>> accessNodesByAsset = new LinkedHashMap<>();
         Map<Long, Map<String, Object>> rawEdgeById = new LinkedHashMap<>();
 
         for (Map<String, Object> row : relRows) {
             long assetId = toLong(row.get("assetId"), 0L);
             long edgeId = toLong(row.get("roadEdgeId"), 0L);
+            long fromId = toLong(row.get("fromNodeId"), 0L);
+            long toId = toLong(row.get("toNodeId"), 0L);
             if (assetId <= 0 || edgeId <= 0) continue;
             edgesByAsset.computeIfAbsent(assetId, k -> new ArrayList<>()).add(edgeId);
             assetIdsByEdge.computeIfAbsent(edgeId, k -> new ArrayList<>()).add(assetId);
+            if (fromId > 0) accessNodesByAsset.computeIfAbsent(assetId, k -> new LinkedHashSet<>()).add(fromId);
+            if (toId > 0) accessNodesByAsset.computeIfAbsent(assetId, k -> new LinkedHashSet<>()).add(toId);
             rawEdgeById.putIfAbsent(edgeId, row);
         }
 
@@ -709,9 +793,9 @@ public class ResilienceService {
             long edgeId = entry.getKey();
             Map<String, Object> row = entry.getValue();
             List<List<Double>> pts = parseGeoJsonPoints(text(row.get("geojson"), null));
+            long fromId = toLong(row.get("fromNodeId"), 0L);
+            long toId = toLong(row.get("toNodeId"), 0L);
             if (pts.size() < 2) {
-                long fromId = toLong(row.get("fromNodeId"), 0L);
-                long toId = toLong(row.get("toNodeId"), 0L);
                 RoadGraphService.Node fn = graph.nodes().get(fromId);
                 RoadGraphService.Node tn = graph.nodes().get(toId);
                 if (fn != null && tn != null) {
@@ -727,11 +811,19 @@ public class ResilienceService {
                     text(row.get("roadRef"), ""),
                     text(row.get("roadClass"), ""),
                     toDouble(row.get("lengthM"), 500.0),
-                    toLong(row.get("fromNodeId"), 0L),
-                    toLong(row.get("toNodeId"), 0L),
+                    fromId,
+                    toId,
                     text(row.get("regionCode"), ""),
                     pts,
                     List.copyOf(assetIdsByEdge.getOrDefault(edgeId, List.of()))
+            ));
+        }
+
+        Map<Long, List<Long>> allEdgeNodes = new HashMap<>();
+        for (int eIdx = 0; eIdx < compact.edgeIds().length; eIdx++) {
+            allEdgeNodes.put(compact.edgeIds()[eIdx], List.of(
+                    compact.nodeIds()[compact.edgeFromIdx()[eIdx]],
+                    compact.nodeIds()[compact.edgeToIdx()[eIdx]]
             ));
         }
 
@@ -740,36 +832,210 @@ public class ResilienceService {
         for (Map<String, Object> row : assetRows) {
             long id = toLong(row.get("assetId"), 0L);
             if (id <= 0) continue;
+            double lon = toDouble(row.get("longitude"), 106.55);
+            double lat = toDouble(row.get("latitude"), 29.56);
             List<Long> eIds = List.copyOf(edgesByAsset.getOrDefault(id, List.of()));
+            Set<Long> accNodes = new LinkedHashSet<>(accessNodesByAsset.getOrDefault(id, Set.of()));
+            if (accNodes.isEmpty()) {
+                RoadGraphService.Node nearest = RoadGraphService.nearest(graph, lon, lat);
+                if (nearest != null) accNodes.add(nearest.id());
+            }
             AssetInfo info = new AssetInfo(
                     id,
                     text(row.get("assetCode"), "ASSET-" + id),
                     text(row.get("assetName"), "设施-" + id),
                     text(row.get("assetType"), "BRIDGE"),
                     text(row.get("regionCode"), ""),
-                    toDouble(row.get("longitude"), 106.55),
-                    toDouble(row.get("latitude"), 29.56),
-                    eIds
+                    lon, lat, eIds, List.copyOf(accNodes)
             );
             assets.add(info);
             assetById.put(id, info);
         }
 
+        // 1. 吸附应急救援接入点
+        List<EmergencyStation> stations = new ArrayList<>();
+        for (StationDef s : STATION_DEFS) {
+            RoadGraphService.Node nearest = RoadGraphService.nearest(graph, s.lon(), s.lat());
+            if (nearest != null) {
+                stations.add(new EmergencyStation(s.stationId(), s.label(), nearest.id(),
+                        nearest.longitude(), nearest.latitude()));
+            }
+        }
+
+        // 2. 基准最大连通分量 LCC0 与 ~20 个片区代表点基准效率 E0
+        boolean[] lcc0 = computeLargestComponent(compact, Set.of());
+        int lcc0Size = 0;
+        for (boolean in : lcc0) if (in) lcc0Size++;
+
+        int[] hubIndices = selectHubIndices(graph, compact, lcc0);
+        double e0Sum = computeHubInverseDistanceSum(compact, hubIndices, Set.of(), Map.of());
+
+        // 3. 验证 20–24 组代表性 OD 走廊并覆盖全部 10 座在役桥隧
         List<OdSpec> odCorridors = buildVerifiedOdCorridors(graph, assets, boundEdgeById, assetIdsByEdge);
         double totalDemand = odCorridors.stream().mapToDouble(OdSpec::demandVehH).sum();
         int baselineAltCount = (int) odCorridors.stream().filter(OdSpec::hasBaselineAlt).count();
 
-        return new NetworkCache(
-                graph.builtAt(),
-                graph,
-                List.copyOf(assets),
-                Map.copyOf(assetById),
-                Map.copyOf(boundEdgeById),
-                assetIdsByEdge,
-                List.copyOf(odCorridors),
-                totalDemand,
-                baselineAltCount
+        NetworkCache partial = new NetworkCache(
+                graph.builtAt(), graph, compact,
+                List.copyOf(assets), Map.copyOf(assetById),
+                Map.copyOf(boundEdgeById), assetIdsByEdge, allEdgeNodes,
+                List.copyOf(stations),
+                hubIndices, Math.max(1, lcc0Size), Math.max(1e-12, e0Sum),
+                List.copyOf(odCorridors), totalDemand, baselineAltCount,
+                List.of(), Map.of()
         );
+
+        // 4. 预计算 N-1 关键桥隧识别排名
+        List<Map<String, Object>> critical = new ArrayList<>();
+        Map<Long, Map<String, Object>> critMap = new LinkedHashMap<>();
+        for (AssetInfo asset : assets) {
+            Map<Long, Integer> singleBlock = Map.of(asset.assetId(), 4);
+            Snapshot n1 = evaluateSnapshot(singleBlock, partial);
+            double fDropPct = round2(Math.max(0.0, (1.0 - n1.f()) * 100.0));
+            double nDropPct = round2(Math.max(0.0, (1.0 - n1.n()) * 100.0));
+            double dDropPct = round2(Math.max(0.0, (1.0 - n1.d()) * 100.0));
+            double tDropPct = round2(Math.max(0.0, (1.0 - n1.t()) * 100.0));
+
+            int interruptedOd = 0;
+            int affectedOd = 0;
+            for (OdRuntime rt : n1.odRuntimes()) {
+                if (!rt.reachable()) {
+                    interruptedOd++;
+                    affectedOd++;
+                } else if (rt.detourRatio() > 1.005 || rt.spec().baselineAssetIds().contains(asset.assetId())) {
+                    affectedOd++;
+                }
+            }
+
+            String advice = interruptedOd > 0
+                    ? String.format("单座阻断致全网 F 下降 %.1f%%、中断 %d 组 / 影响 %d 组 OD，建议列为抗震防护与优先保通首位",
+                    fDropPct, interruptedOd, affectedOd)
+                    : affectedOd > 0
+                    ? String.format("单座阻断致全网 F 下降 %.1f%%、影响 %d 组监测走廊绕行，建议提前预置应急保通通道",
+                    fDropPct, affectedOd)
+                    : String.format("单座阻断致全网 F 下降 %.1f%%（结构效率折减 %.1f%%），局部路网具备一定绕行冗余",
+                    fDropPct, nDropPct);
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("assetId", asset.assetId());
+            row.put("assetCode", asset.assetCode());
+            row.put("assetName", asset.assetName());
+            row.put("assetType", asset.assetType());
+            row.put("regionCode", asset.regionCode());
+            row.put("longitude", asset.longitude());
+            row.put("latitude", asset.latitude());
+            row.put("fDropPct", fDropPct);
+            row.put("nDropPct", nDropPct);
+            row.put("dDropPct", dDropPct);
+            row.put("tDropPct", tDropPct);
+            row.put("interruptedOdCount", interruptedOd);
+            row.put("affectedOdCount", affectedOd);
+            row.put("advice", advice);
+            critical.add(row);
+            critMap.put(asset.assetId(), row);
+        }
+        critical.sort(Comparator
+                .comparingDouble((Map<String, Object> m) -> toDouble(m.get("fDropPct"), 0)).reversed()
+                .thenComparing(Comparator.comparingInt((Map<String, Object> m) -> toInt(m.get("interruptedOdCount"), 0)).reversed())
+                .thenComparing(Comparator.comparingInt((Map<String, Object> m) -> toInt(m.get("affectedOdCount"), 0)).reversed())
+                .thenComparingLong(m -> toLong(m.get("assetId"), 0)));
+
+        for (int i = 0; i < critical.size(); i++) {
+            critical.get(i).put("rank", i + 1);
+        }
+
+        return new NetworkCache(
+                graph.builtAt(), graph, compact,
+                List.copyOf(assets), Map.copyOf(assetById),
+                Map.copyOf(boundEdgeById), assetIdsByEdge, allEdgeNodes,
+                List.copyOf(stations),
+                hubIndices, Math.max(1, lcc0Size), Math.max(1e-12, e0Sum),
+                List.copyOf(odCorridors), totalDemand, baselineAltCount,
+                List.copyOf(critical), Map.copyOf(critMap)
+        );
+    }
+
+    private static CompactGraph buildCompactGraph(RoadGraphService.Graph graph) {
+        int n = graph.nodes().size();
+        long[] nodeIds = new long[n];
+        Map<Long, Integer> nodeToIdx = new HashMap<>(n * 2);
+        int idx = 0;
+        for (Long nid : graph.nodes().keySet()) {
+            nodeIds[idx] = nid;
+            nodeToIdx.put(nid, idx);
+            idx++;
+        }
+
+        // 无向图按唯一 edgeId 编号
+        List<PathFinder.Step> uniqueSteps = new ArrayList<>();
+        Set<Long> seenEdges = new HashSet<>();
+        for (List<PathFinder.Step> steps : graph.adjacency().values()) {
+            for (PathFinder.Step s : steps) {
+                if (seenEdges.add(s.edgeId())) uniqueSteps.add(s);
+            }
+        }
+        int m = uniqueSteps.size();
+        int[] edgeFrom = new int[m];
+        int[] edgeTo = new int[m];
+        long[] edgeIds = new long[m];
+        double[] edgeLen = new double[m];
+        List<List<Integer>> adjEdges = new ArrayList<>(n);
+        List<List<Integer>> adjNeighbors = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            adjEdges.add(new ArrayList<>(4));
+            adjNeighbors.add(new ArrayList<>(4));
+        }
+
+        for (int e = 0; e < m; e++) {
+            PathFinder.Step s = uniqueSteps.get(e);
+            int u = nodeToIdx.getOrDefault(s.from(), -1);
+            int v = nodeToIdx.getOrDefault(s.to(), -1);
+            if (u < 0 || v < 0) continue;
+            edgeFrom[e] = u;
+            edgeTo[e] = v;
+            edgeIds[e] = s.edgeId();
+            edgeLen[e] = s.lengthM();
+            adjEdges.get(u).add(e);
+            adjNeighbors.get(u).add(v);
+            if (u != v) {
+                adjEdges.get(v).add(e);
+                adjNeighbors.get(v).add(u);
+            }
+        }
+
+        int[][] adjEArr = new int[n][];
+        int[][] adjNArr = new int[n][];
+        for (int i = 0; i < n; i++) {
+            List<Integer> le = adjEdges.get(i);
+            List<Integer> ln = adjNeighbors.get(i);
+            adjEArr[i] = new int[le.size()];
+            adjNArr[i] = new int[ln.size()];
+            for (int k = 0; k < le.size(); k++) {
+                adjEArr[i][k] = le.get(k);
+                adjNArr[i][k] = ln.get(k);
+            }
+        }
+
+        return new CompactGraph(n, nodeIds, nodeToIdx, edgeFrom, edgeTo, edgeIds, edgeLen, adjEArr, adjNArr);
+    }
+
+    private static int[] selectHubIndices(RoadGraphService.Graph graph, CompactGraph compact, boolean[] lcc0) {
+        LinkedHashSet<Integer> selected = new LinkedHashSet<>();
+        for (HubDef def : HUB_DEFS) {
+            RoadGraphService.Node nearest = RoadGraphService.nearest(graph, def.lon(), def.lat());
+            if (nearest == null) continue;
+            Integer i = compact.nodeToIdx().get(nearest.id());
+            if (i != null && lcc0[i]) selected.add(i);
+        }
+        if (selected.size() < 4) {
+            for (int i = 0; i < compact.nodeCount() && selected.size() < 20; i++) {
+                if (lcc0[i]) selected.add(i);
+            }
+        }
+        int[] out = new int[selected.size()];
+        int k = 0;
+        for (int v : selected) out[k++] = v;
+        return out;
     }
 
     private List<OdSpec> buildVerifiedOdCorridors(RoadGraphService.Graph graph,
@@ -799,7 +1065,6 @@ public class ResilienceService {
             }
         }
 
-        // 确保每座在役桥隧至少被 1 条代表性 OD 走廊覆盖（若某资产尚无 OD 经过其绑定路段，则围绕该路段两端扩跳构造走廊）
         for (AssetInfo asset : assets) {
             if (verified.size() >= MAX_OD_COUNT) break;
             if (coveredAssets.contains(asset.assetId())) continue;
@@ -829,7 +1094,6 @@ public class ResilienceService {
             }
         }
 
-        // 单元测试超小拓扑兜底：当所有真实坐标都映射到相同节点时，基于图内边构造连通节点对
         if (verified.isEmpty() && graph.nodes().size() >= 2) {
             List<Long> nodeIds = new ArrayList<>(graph.nodes().keySet());
             for (int i = 0; i < nodeIds.size() && verified.size() < MAX_OD_COUNT; i++) {
@@ -875,7 +1139,6 @@ public class ResilienceService {
 
         boolean hasAlt = false;
         if (baseAssetEdges.isEmpty()) {
-            // 若该走廊未经过桥隧边，随机禁用主干边中点以校验是否存在 1.5× 备选路线
             Set<Long> midDisable = Set.of(edgeIds.get(edgeIds.size() / 2));
             PathFinder.Result alt = PathFinder.solve(graph.adjacency(), originNodeId, destNodeId, midDisable);
             hasAlt = alt.reachable() && alt.lengthM() <= REDUNDANCY_FACTOR * base.lengthM();
@@ -909,16 +1172,9 @@ public class ResilienceService {
         return current;
     }
 
-    // ------------------------------------------------------------------ 三维快照计算
+    // ------------------------------------------------------------------ N-D-T + F 实时计算
 
     private Snapshot evaluateSnapshot(Map<Long, Integer> dsMap, NetworkCache net) {
-        double etaSum = 0;
-        for (AssetInfo asset : net.assets()) {
-            int ds = Math.max(0, Math.min(4, dsMap.getOrDefault(asset.assetId(), 0)));
-            etaSum += DS_SPECS[ds].eta();
-        }
-        double fs = net.assets().isEmpty() ? 1.0 : etaSum / net.assets().size();
-
         Set<Long> disabledEdges = new HashSet<>();
         Map<Long, Double> edgeMultipliers = new HashMap<>();
         for (BoundEdge edge : net.boundEdgeById().values()) {
@@ -934,10 +1190,43 @@ public class ResilienceService {
             }
         }
 
+        // 若全网无任何阻断或降效，基准态四项全部归一化为 1.0
+        if (disabledEdges.isEmpty() && edgeMultipliers.isEmpty()) {
+            List<OdRuntime> perfectOds = new ArrayList<>(net.odCorridors().size());
+            for (OdSpec od : net.odCorridors()) {
+                perfectOds.add(new OdRuntime(od, true, od.baselineTime(), 1.0, 1.0,
+                        od.hasBaselineAlt(), od.baselineEdgeIds()));
+            }
+            return new Snapshot(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+                    net.baselineAltCount(), perfectOds, Set.of(), Set.of(), Set.of());
+        }
+
+        // 1. 计算 N(t)：最大连通分量 C(t)/C0 + 代表点距离效率 E(t)/E0
+        boolean[] lcc = computeLargestComponent(net.compact(), disabledEdges);
+        int lccSize = 0;
+        for (boolean in : lcc) if (in) lccSize++;
+        double lccRatio = Math.min(1.0, (double) lccSize / net.lcc0Size());
+
+        Set<Long> isolatedEdges = new LinkedHashSet<>(disabledEdges);
+        CompactGraph cg = net.compact();
+        for (int e = 0; e < cg.edgeIds().length; e++) {
+            if (disabledEdges.contains(cg.edgeIds()[e])) continue;
+            if (!lcc[cg.edgeFromIdx()[e]] || !lcc[cg.edgeToIdx()[e]]) {
+                isolatedEdges.add(cg.edgeIds()[e]);
+            }
+        }
+
+        double eCur = computeHubInverseDistanceSum(cg, net.hubNodeIndices(), disabledEdges, edgeMultipliers);
+        double distEffRatio = Math.min(1.0, eCur / net.e0Sum());
+        double nScore = 0.5 * lccRatio + 0.5 * distEffRatio;
+
+        // 2. 计算 D(t) 与 T(t)：遍历代表性 OD 走廊
         List<OdRuntime> runtimes = new ArrayList<>(net.odCorridors().size());
         double reachDemand = 0;
         double weightedEffSum = 0;
         int curAltCount = 0;
+        Set<Long> detourEdges = new LinkedHashSet<>();
+        Set<Long> blockedOdEdges = new LinkedHashSet<>();
 
         for (OdSpec od : net.odCorridors()) {
             PathFinder.Result route = PathFinder.solve(net.graph().adjacency(),
@@ -946,11 +1235,16 @@ public class ResilienceService {
             double curTime = reachable ? route.lengthM() : Double.POSITIVE_INFINITY;
             double detour = reachable ? curTime / od.baselineTime() : 0.0;
             double eff = reachable ? Math.min(1.0, od.baselineTime() / Math.max(1e-6, curTime)) : 0.0;
+            List<Long> stepEdgeIds = reachable ? route.steps().stream().map(PathFinder.Step::edgeId).toList() : List.of();
 
             boolean hasAlt = false;
             if (reachable) {
                 reachDemand += od.demandVehH();
                 weightedEffSum += od.demandVehH() * eff;
+
+                if (detour > 1.005) {
+                    detourEdges.addAll(stepEdgeIds);
+                }
 
                 Set<Long> curAssetEdges = new HashSet<>();
                 for (PathFinder.Step s : route.steps()) {
@@ -967,93 +1261,342 @@ public class ResilienceService {
                         od.originNodeId(), od.destNodeId(), altDisabled, edgeMultipliers);
                 hasAlt = alt.reachable() && alt.lengthM() <= REDUNDANCY_FACTOR * od.baselineTime();
                 if (hasAlt) curAltCount++;
+            } else {
+                for (Long eid : od.baselineEdgeIds()) {
+                    if (net.assetIdsByEdge().containsKey(eid) || disabledEdges.contains(eid)) {
+                        blockedOdEdges.add(eid);
+                    }
+                }
             }
-            runtimes.add(new OdRuntime(od, reachable, curTime, detour, eff, hasAlt));
+            runtimes.add(new OdRuntime(od, reachable, curTime, detour, eff, hasAlt, stepEdgeIds));
         }
 
         double pCab = net.totalDemand() > 0 ? reachDemand / net.totalDemand() : 1.0;
         double phi = reachDemand > 0 ? weightedEffSum / reachDemand : 0.0;
-        double ft = pCab * phi;
+        double tScore = pCab * phi;
 
         double baseAltRatio = net.odCorridors().isEmpty() ? 1.0
                 : (double) net.baselineAltCount() / net.odCorridors().size();
         double curAltRatio = net.odCorridors().isEmpty() ? 1.0
                 : (double) curAltCount / net.odCorridors().size();
-        double fd = baseAltRatio > 0 ? Math.min(1.0, curAltRatio / baseAltRatio) : pCab;
+        double dScore = baseAltRatio > 0 ? Math.min(1.0, curAltRatio / baseAltRatio) : pCab;
 
-        double fr = (fs + fd + ft) / 3.0;
-        return new Snapshot(fs, fd, ft, fr, pCab, phi, curAltCount, runtimes);
+        double fScore = (nScore + dScore + tScore) / 3.0;
+        return new Snapshot(nScore, dScore, tScore, fScore, lccRatio, distEffRatio,
+                pCab, phi, curAltCount, runtimes, isolatedEdges, detourEdges, blockedOdEdges);
     }
 
-    // ------------------------------------------------------------------ 抢修排程与矩形积分
+    private static boolean[] computeLargestComponent(CompactGraph cg, Set<Long> disabledEdges) {
+        int n = cg.nodeCount();
+        boolean[] visited = new boolean[n];
+        boolean[] bestMask = new boolean[n];
+        if (n == 0) return bestMask;
+
+        int[] queue = new int[n];
+        int[] compNodes = new int[n];
+        int bestSize = 0;
+
+        for (int start = 0; start < n; start++) {
+            if (visited[start]) continue;
+            int head = 0, tail = 0, compCount = 0;
+            visited[start] = true;
+            queue[tail++] = start;
+            compNodes[compCount++] = start;
+
+            while (head < tail) {
+                int u = queue[head++];
+                int[] edges = cg.adjEdgeIdx()[u];
+                int[] nbrs = cg.adjNeighborIdx()[u];
+                for (int k = 0; k < edges.length; k++) {
+                    if (!disabledEdges.isEmpty() && disabledEdges.contains(cg.edgeIds()[edges[k]])) continue;
+                    int v = nbrs[k];
+                    if (!visited[v]) {
+                        visited[v] = true;
+                        queue[tail++] = v;
+                        compNodes[compCount++] = v;
+                    }
+                }
+            }
+            if (compCount > bestSize) {
+                bestSize = compCount;
+                Arrays.fill(bestMask, false);
+                for (int i = 0; i < compCount; i++) bestMask[compNodes[i]] = true;
+            }
+        }
+        return bestMask;
+    }
+
+    private static double computeHubInverseDistanceSum(CompactGraph cg, int[] hubs,
+                                                       Set<Long> disabledEdges,
+                                                       Map<Long, Double> edgeMultipliers) {
+        if (hubs.length < 2) return 1.0;
+        int n = cg.nodeCount();
+        double[] dist = new double[n];
+        boolean[] settled = new boolean[n];
+        double totalInv = 0.0;
+
+        record NodeDist(int node, double d) {}
+
+        for (int i = 0; i < hubs.length - 1; i++) {
+            int src = hubs[i];
+            Arrays.fill(dist, Double.POSITIVE_INFINITY);
+            Arrays.fill(settled, false);
+            PriorityQueue<NodeDist> pq = new PriorityQueue<>(Comparator.comparingDouble(NodeDist::d));
+            dist[src] = 0.0;
+            pq.add(new NodeDist(src, 0.0));
+
+            while (!pq.isEmpty()) {
+                NodeDist cur = pq.poll();
+                int u = cur.node();
+                if (settled[u]) continue;
+                settled[u] = true;
+                int[] edges = cg.adjEdgeIdx()[u];
+                int[] nbrs = cg.adjNeighborIdx()[u];
+                for (int k = 0; k < edges.length; k++) {
+                    int eIdx = edges[k];
+                    long eid = cg.edgeIds()[eIdx];
+                    if (!disabledEdges.isEmpty() && disabledEdges.contains(eid)) continue;
+                    double mult = edgeMultipliers.isEmpty() ? 1.0 : edgeMultipliers.getOrDefault(eid, 1.0);
+                    if (!Double.isFinite(mult) || mult <= 0) continue;
+                    double nd = dist[u] + cg.edgeLenM()[eIdx] * mult;
+                    int v = nbrs[k];
+                    if (nd < dist[v]) {
+                        dist[v] = nd;
+                        pq.add(new NodeDist(v, nd));
+                    }
+                }
+            }
+
+            for (int j = i + 1; j < hubs.length; j++) {
+                double d = dist[hubs[j]];
+                if (Double.isFinite(d) && d > 0) {
+                    totalInv += 1.0 / d;
+                }
+            }
+        }
+        return totalInv;
+    }
+
+    // ------------------------------------------------------------------ 应急可达两阶段排程
 
     private List<ScheduledTask> scheduleRepairs(NetworkCache net,
                                                 Map<Long, Integer> postDsMap,
-                                                List<Map<String, Object>> bottlenecks,
                                                 int crews, int startDay, int horizonDay,
                                                 String priority) {
-        Map<Long, Map<String, Object>> bnById = new LinkedHashMap<>();
-        for (Map<String, Object> bn : bottlenecks) {
-            bnById.put(toLong(bn.get("assetId"), 0L), bn);
-        }
-
-        record PendingAsset(AssetInfo asset, int dsIndex, int durationDay, int affectedOdCount,
-                            double affectedDemand, double impactScore) {}
+        record PendingAsset(AssetInfo asset, int dsIndex, int emergencyDays, int durationDay,
+                            int affectedOdCount, double impactDropPct) {}
 
         List<PendingAsset> pending = new ArrayList<>();
         for (AssetInfo asset : net.assets()) {
             int ds = postDsMap.getOrDefault(asset.assetId(), 0);
             if (ds <= 0) continue;
-            int dur = DS_SPECS[ds].durationDays(asset.assetType());
-            Map<String, Object> bn = bnById.get(asset.assetId());
-            int affOd = bn == null ? 0 : toInt(bn.get("affectedOdCount"), 0);
-            double imp = bn == null ? 0 : toDouble(bn.get("impactScore"), 0);
-            double affDem = 0;
-            for (OdSpec od : net.odCorridors()) {
-                if (od.baselineAssetIds().contains(asset.assetId())) affDem += od.demandVehH();
-            }
-            pending.add(new PendingAsset(asset, ds, dur, affOd, affDem, imp));
+            DsSpec spec = DS_SPECS[ds];
+            Map<String, Object> crit = net.criticalByAssetId().get(asset.assetId());
+            int affOd = crit == null ? 0 : toInt(crit.get("affectedOdCount"), 0);
+            double fDrop = crit == null ? 0 : toDouble(crit.get("fDropPct"), 0);
+            pending.add(new PendingAsset(asset, ds, spec.emergencyDays(asset.assetType()),
+                    spec.durationDays(asset.assetType()), affOd, fDrop));
         }
+        if (pending.isEmpty()) return List.of();
 
         Comparator<PendingAsset> comparator = switch (priority) {
             case "duration_asc" -> Comparator
                     .comparingInt(PendingAsset::durationDay)
-                    .thenComparing(Comparator.comparingDouble(PendingAsset::impactScore).reversed())
+                    .thenComparing(Comparator.comparingDouble(PendingAsset::impactDropPct).reversed())
                     .thenComparingLong(p -> p.asset().assetId());
             case "severity_desc" -> Comparator
                     .comparingInt(PendingAsset::dsIndex).reversed()
-                    .thenComparing(Comparator.comparingDouble(PendingAsset::impactScore).reversed())
+                    .thenComparing(Comparator.comparingDouble(PendingAsset::impactDropPct).reversed())
                     .thenComparingInt(PendingAsset::durationDay).reversed()
                     .thenComparingLong(p -> p.asset().assetId());
             default -> Comparator // criticality_first
-                    .comparingDouble(PendingAsset::impactScore).reversed()
+                    .comparingDouble(PendingAsset::impactDropPct).reversed()
                     .thenComparing(Comparator.comparingInt(PendingAsset::dsIndex).reversed())
                     .thenComparingLong(p -> p.asset().assetId());
         };
-        pending.sort(comparator);
 
-        record CrewSlot(int availableDay, int crewId) {}
-        PriorityQueue<CrewSlot> crewQueue = new PriorityQueue<>(
-                Comparator.comparingInt(CrewSlot::availableDay).thenComparingInt(CrewSlot::crewId));
-        for (int c = 1; c <= crews; c++) {
-            crewQueue.add(new CrewSlot(startDay, c));
+        // 实时跟踪每个资产在排程推进中的阶段状态（初始为 postDsMap）
+        Map<Long, Integer> simDsMap = new LinkedHashMap<>(postDsMap);
+
+        // 先测算 t = startDay 初始状态下，从应急点 BFS 可直接到达哪些受损资产
+        Set<Long> initiallyReachable = computeEmergencyReachableAssets(net, simDsMap, pending.stream().map(PendingAsset::asset).toList());
+
+        PriorityQueue<Integer> idleCrews = new PriorityQueue<>();
+        for (int c = 1; c <= crews; c++) idleCrews.add(c);
+
+        class ActiveJob {
+            final PendingAsset item;
+            final int rank;
+            final int crewId;
+            final int sDay;
+            final Integer eOpenDay;
+            final int fDay;
+            final boolean unlockedAfterEmergency;
+            boolean passedEmergency;
+
+            ActiveJob(PendingAsset item, int rank, int crewId, int sDay, Integer eOpenDay,
+                      int fDay, boolean unlockedAfterEmergency) {
+                this.item = item;
+                this.rank = rank;
+                this.crewId = crewId;
+                this.sDay = sDay;
+                this.eOpenDay = eOpenDay;
+                this.fDay = fDay;
+                this.unlockedAfterEmergency = unlockedAfterEmergency;
+                this.passedEmergency = eOpenDay == null;
+            }
         }
 
-        List<ScheduledTask> tasks = new ArrayList<>(pending.size());
-        int rank = 1;
-        for (PendingAsset p : pending) {
-            CrewSlot slot = crewQueue.poll();
-            int sDay = slot.availableDay();
-            int fDay = sDay + p.durationDay();
-            crewQueue.add(new CrewSlot(fDay, slot.crewId()));
+        List<PendingAsset> remaining = new ArrayList<>(pending);
+        List<ActiveJob> activeJobs = new ArrayList<>();
+        List<ScheduledTask> scheduled = new ArrayList<>(pending.size());
+        int currentDay = startDay;
+        int nextRank = 1;
+        boolean emergencyWaveOccurred = false;
 
-            String statusAtH = fDay <= horizonDay ? "completed"
-                    : sDay <= horizonDay ? "in_progress" : "waiting";
-            tasks.add(new ScheduledTask(rank++, p.asset(), p.dsIndex(), slot.crewId(),
-                    sDay, fDay, p.durationDay(), p.affectedOdCount(), p.affectedDemand(),
-                    p.impactScore(), statusAtH));
+        while (!remaining.isEmpty() || !activeJobs.isEmpty()) {
+            // 1. 当前时刻若还有未开工设施与空闲施工队：从应急救援点做 BFS 扫描可达设施
+            if (!remaining.isEmpty() && !idleCrews.isEmpty()) {
+                Set<Long> reachableNow = computeEmergencyReachableAssets(net, simDsMap,
+                        remaining.stream().map(PendingAsset::asset).toList());
+                List<PendingAsset> candidates = remaining.stream()
+                        .filter(p -> reachableNow.contains(p.asset().assetId()))
+                        .sorted(comparator)
+                        .toList();
+
+                // 若当前无任何在修施工队（孤岛拓扑兜底，避免永久死锁）
+                if (candidates.isEmpty() && activeJobs.isEmpty()) {
+                    candidates = remaining.stream().sorted(comparator).toList();
+                }
+
+                for (PendingAsset pick : candidates) {
+                    if (idleCrews.isEmpty()) break;
+                    int crewId = idleCrews.poll();
+                    remaining.remove(pick);
+                    Integer eDay = pick.emergencyDays() > 0 ? currentDay + pick.emergencyDays() : null;
+                    int fDay = currentDay + pick.durationDay();
+                    boolean unlocked = emergencyWaveOccurred && !initiallyReachable.contains(pick.asset().assetId());
+                    ActiveJob job = new ActiveJob(pick, nextRank++, crewId, currentDay, eDay, fDay, unlocked);
+                    activeJobs.add(job);
+                    scheduled.add(new ScheduledTask(
+                            job.rank, pick.asset(), pick.dsIndex(), crewId, currentDay, eDay, fDay,
+                            pick.emergencyDays(), pick.durationDay(), unlocked,
+                            pick.affectedOdCount(), pick.impactDropPct(),
+                            fDay <= horizonDay ? "completed" : currentDay <= horizonDay ? "in_progress" : "waiting"
+                    ));
+                }
+            }
+
+            if (activeJobs.isEmpty()) break;
+
+            // 2. 推进至最近一个抢通日或完工日事件
+            int nextDay = Integer.MAX_VALUE;
+            for (ActiveJob job : activeJobs) {
+                if (!job.passedEmergency && job.eOpenDay != null) {
+                    nextDay = Math.min(nextDay, job.eOpenDay);
+                }
+                nextDay = Math.min(nextDay, job.fDay);
+            }
+            if (nextDay == Integer.MAX_VALUE) break;
+            currentDay = nextDay;
+
+            // 3. 结算到达事件点的设施状态（抢通红→黄打开通道 / 完工黄→绿释放施工队）
+            Iterator<ActiveJob> it = activeJobs.iterator();
+            while (it.hasNext()) {
+                ActiveJob job = it.next();
+                long aid = job.item.asset().assetId();
+                if (!job.passedEmergency && job.eOpenDay != null && job.eOpenDay <= currentDay) {
+                    job.passedEmergency = true;
+                    // 红灯阻断转为黄灯限行开放，立刻可解锁后方孤立桥隧
+                    simDsMap.put(aid, 2);
+                    emergencyWaveOccurred = true;
+                }
+                if (job.fDay <= currentDay) {
+                    simDsMap.put(aid, 0);
+                    idleCrews.add(job.crewId);
+                    it.remove();
+                }
+            }
         }
-        return tasks;
+
+        scheduled.sort(Comparator.comparingInt(ScheduledTask::rank));
+        return scheduled;
+    }
+
+    private Set<Long> computeEmergencyReachableAssets(NetworkCache net,
+                                                        Map<Long, Integer> simDsMap,
+                                                        List<AssetInfo> targets) {
+        if (net.emergencyStations().isEmpty() || net.compact().nodeCount() == 0) {
+            Set<Long> all = new HashSet<>();
+            for (AssetInfo a : targets) all.add(a.assetId());
+            return all;
+        }
+        Set<Long> blockedEdges = new HashSet<>();
+        for (BoundEdge edge : net.boundEdgeById().values()) {
+            int worstDs = 0;
+            for (Long aid : edge.boundAssetIds()) {
+                worstDs = Math.max(worstDs, simDsMap.getOrDefault(aid, 0));
+            }
+            if (DS_SPECS[worstDs].blocked()) {
+                blockedEdges.add(edge.roadEdgeId());
+            }
+        }
+
+        CompactGraph cg = net.compact();
+        boolean[] visited = new boolean[cg.nodeCount()];
+        int[] queue = new int[cg.nodeCount()];
+        int head = 0, tail = 0;
+
+        for (EmergencyStation s : net.emergencyStations()) {
+            Integer idx = cg.nodeToIdx().get(s.nodeId());
+            if (idx != null && !visited[idx]) {
+                visited[idx] = true;
+                queue[tail++] = idx;
+            }
+        }
+        while (head < tail) {
+            int u = queue[head++];
+            int[] edges = cg.adjEdgeIdx()[u];
+            int[] nbrs = cg.adjNeighborIdx()[u];
+            for (int k = 0; k < edges.length; k++) {
+                if (blockedEdges.contains(cg.edgeIds()[edges[k]])) continue;
+                int v = nbrs[k];
+                if (!visited[v]) {
+                    visited[v] = true;
+                    queue[tail++] = v;
+                }
+            }
+        }
+
+        Set<Long> reachableAssetIds = new HashSet<>();
+        for (AssetInfo asset : targets) {
+            for (Long nodeId : asset.accessNodeIds()) {
+                Integer idx = cg.nodeToIdx().get(nodeId);
+                if (idx != null && visited[idx]) {
+                    reachableAssetIds.add(asset.assetId());
+                    break;
+                }
+            }
+        }
+        return reachableAssetIds;
+    }
+
+    private static List<Map<String, Object>> buildSingleAssetCurve(ScheduledTask task, int horizonDay) {
+        int ds = task.dsIndex();
+        double initVal = ds >= 3 ? 0.0 : ds == 2 ? 0.80 : 0.95;
+        List<Map<String, Object>> curve = new ArrayList<>();
+        curve.add(Map.of("day", 0, "value", round2(initVal), "stage", "灾后初始"));
+        if (task.startDay() > 0) {
+            curve.add(Map.of("day", task.startDay(), "value", round2(initVal), "stage", "进场开工"));
+        }
+        if (task.emergencyOpenDay() != null) {
+            curve.add(Map.of("day", task.emergencyOpenDay(), "value", 0.80, "stage", "应急抢通"));
+        }
+        curve.add(Map.of("day", task.finishDay(), "value", 1.00, "stage", "永久完工"));
+        if (task.finishDay() < horizonDay) {
+            curve.add(Map.of("day", horizonDay, "value", 1.00, "stage", "窗口终点"));
+        }
+        return curve;
     }
 
     private static double integrateMetric(List<Map<String, Object>> timeline, String key, int horizonDay) {
@@ -1074,7 +1617,7 @@ public class ResilienceService {
 
     private static Integer findFirstThresholdDay(List<Map<String, Object>> timeline, double threshold) {
         for (Map<String, Object> point : timeline) {
-            if (toDouble(point.get("fr"), 0) >= threshold - 1e-6) {
+            if (toDouble(point.get("f"), 0) >= threshold - 1e-6) {
                 return toInt(point.get("day"), 0);
             }
         }
@@ -1088,7 +1631,61 @@ public class ResilienceService {
         return "低韧性";
     }
 
-    // ------------------------------------------------------------------ 真实区县汇总（无随机 hash）
+    // ------------------------------------------------------------------ 批量边几何查询（用于地图多视角高亮）
+
+    private Map<String, List<List<Double>>> loadEdgeGeometries(Set<Long> edgeIds, NetworkCache net) {
+        Map<String, List<List<Double>>> geometries = new LinkedHashMap<>();
+        List<Long> missing = new ArrayList<>();
+
+        for (Long edgeId : edgeIds) {
+            if (edgeId == null || edgeId <= 0) continue;
+            BoundEdge bound = net.boundEdgeById().get(edgeId);
+            if (bound != null && bound.points().size() >= 2) {
+                geometries.put(String.valueOf(edgeId), bound.points());
+            } else {
+                missing.add(edgeId);
+            }
+        }
+
+        if (!missing.isEmpty()) {
+            try {
+                String placeholders = String.join(",", Collections.nCopies(missing.size(), "?"));
+                List<Map<String, Object>> rows = jdbc.queryForList(
+                        "SELECT id edgeId, ST_AsGeoJSON(geom) geojson FROM road_edge WHERE id IN (" + placeholders + ")",
+                        missing.toArray()
+                );
+                for (Map<String, Object> row : rows) {
+                    long eid = toLong(row.get("edgeId"), 0L);
+                    List<List<Double>> pts = parseGeoJsonPoints(text(row.get("geojson"), null));
+                    if (eid > 0 && pts.size() >= 2) {
+                        geometries.put(String.valueOf(eid), pts);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // 单测无 geometry 表时回退到节点连线兜底
+            }
+
+            // 仍缺失时用节点坐标起终点连线兜底，确保所有边在单测或离线态均可绘制
+            for (Long eid : missing) {
+                String key = String.valueOf(eid);
+                if (geometries.containsKey(key)) continue;
+                List<Long> pair = net.allEdgeNodesByEdgeId().get(eid);
+                if (pair != null && pair.size() == 2) {
+                    RoadGraphService.Node fn = net.graph().nodes().get(pair.get(0));
+                    RoadGraphService.Node tn = net.graph().nodes().get(pair.get(1));
+                    if (fn != null && tn != null) {
+                        geometries.put(key, List.of(
+                                List.of(fn.latitude(), fn.longitude()),
+                                List.of(tn.latitude(), tn.longitude())
+                        ));
+                    }
+                }
+            }
+        }
+        return geometries;
+    }
+
+    // ------------------------------------------------------------------ 真实区县汇总（反哺首页雷达与着色）
 
     private List<Map<String, Object>> computeRegionMetrics(NetworkCache net,
                                                            Map<Long, Integer> postDsMap,
@@ -1104,13 +1701,11 @@ public class ResilienceService {
             regionRows = List.of();
         }
 
-        // 按区县统计本地设施的灾后初始 eta 与评价窗口内动态 eta 均值
         Map<String, List<AssetInfo>> assetsByRegion = new LinkedHashMap<>();
         for (AssetInfo asset : net.assets()) {
             assetsByRegion.computeIfAbsent(asset.regionCode(), k -> new ArrayList<>()).add(asset);
         }
 
-        // 按区县统计关联 OD 的灾后连通与效率
         Map<String, List<OdRuntime>> odByRegion = new LinkedHashMap<>();
         for (OdRuntime rt : postSnapshot.odRuntimes()) {
             if (!rt.spec().originRegionCode().isBlank()) {
@@ -1122,7 +1717,7 @@ public class ResilienceService {
         }
 
         double globalConnectivity = round1(postSnapshot.accessibilityRate() * 100.0);
-        double globalRecovery = round1(horizonSnapshot.fr() * 100.0);
+        double globalRecovery = round1(horizonSnapshot.f() * 100.0);
 
         List<Map<String, Object>> metrics = new ArrayList<>();
         for (Map<String, Object> region : regionRows) {
@@ -1147,10 +1742,17 @@ public class ResilienceService {
                     if (ds == 0 || task == null) {
                         dynamicEtaAvg += 1.0;
                         horizonEtaAvg += 1.0;
+                    } else if (task.emergencyOpenDay() != null && ds >= 3) {
+                        int eDay = Math.min(task.emergencyOpenDay(), horizonDay);
+                        int fDay = Math.min(task.finishDay(), horizonDay);
+                        double area = eta0 * eDay + 0.80 * Math.max(0, fDay - eDay) + 1.0 * Math.max(0, horizonDay - fDay);
+                        dynamicEtaAvg += area / horizonDay;
+                        horizonEtaAvg += task.finishDay() <= horizonDay ? 1.0
+                                : task.emergencyOpenDay() <= horizonDay ? 0.80 : eta0;
                     } else {
                         int activeEnd = Math.min(task.finishDay(), horizonDay);
-                        double integ = (eta0 * activeEnd + 1.0 * Math.max(0, horizonDay - activeEnd)) / horizonDay;
-                        dynamicEtaAvg += integ;
+                        double area = eta0 * activeEnd + 1.0 * Math.max(0, horizonDay - activeEnd);
+                        dynamicEtaAvg += area / horizonDay;
                         horizonEtaAvg += (task.finishDay() <= horizonDay ? 1.0 : eta0);
                     }
                 }
@@ -1162,7 +1764,7 @@ public class ResilienceService {
 
                 resilienceIndex = round1(clamp100((0.45 * dynamicEtaAvg + 0.30 * odReach + 0.25 * (cityResilienceScore / 100.0)) * 100.0));
                 connectivityScore = round1(clamp100((0.60 * odReach + 0.40 * odEff) * 100.0));
-                recoveryCapacity = round1(clamp100((0.55 * horizonEtaAvg + 0.45 * horizonSnapshot.fr()) * 100.0));
+                recoveryCapacity = round1(clamp100((0.55 * horizonEtaAvg + 0.45 * horizonSnapshot.f()) * 100.0));
             } else if (!localOds.isEmpty()) {
                 double odReach = computeOdReach(localOds);
                 double odEff = computeOdEff(localOds);
@@ -1170,7 +1772,6 @@ public class ResilienceService {
                 connectivityScore = round1(clamp100((0.65 * odReach + 0.35 * odEff) * 100.0));
                 recoveryCapacity = round1(clamp100(0.5 * globalRecovery + 0.5 * odReach * 100.0));
             } else {
-                // 非主城受损焦点区县：基于与全局受损设施的确定性距离系数给出平滑映射
                 double base = Math.max(cityResilienceScore, 78.0);
                 resilienceIndex = round1(clamp100(0.6 * base + 0.4 * globalRecovery));
                 connectivityScore = round1(clamp100(0.5 * globalConnectivity + 0.5 * 96.0));
@@ -1216,7 +1817,34 @@ public class ResilienceService {
         return tot > 0 ? wSum / tot : 0.0;
     }
 
-    // ------------------------------------------------------------------ 情景读取辅助
+    // ------------------------------------------------------------------ 情景读取与工具方法
+
+    private static Map<String, Object> baselineSummaryMap(NetworkCache net) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("odCount", net.odCorridors().size());
+        map.put("assetCount", net.assets().size());
+        map.put("hubCount", net.hubNodeIndices().length);
+        map.put("emergencyStationCount", net.emergencyStations().size());
+        map.put("n0", 1.0);
+        map.put("d0", 1.0);
+        map.put("t0", 1.0);
+        map.put("f0", 1.0);
+        return map;
+    }
+
+    private static List<Map<String, Object>> emergencyStationMaps(NetworkCache net) {
+        List<Map<String, Object>> out = new ArrayList<>(net.emergencyStations().size());
+        for (EmergencyStation s : net.emergencyStations()) {
+            out.add(Map.of(
+                    "stationId", s.stationId(),
+                    "label", s.label(),
+                    "nodeId", s.nodeId(),
+                    "longitude", s.longitude(),
+                    "latitude", s.latitude()
+            ));
+        }
+        return out;
+    }
 
     private Map<String, Object> buildDemoView(DemoPreset preset, NetworkCache net) {
         Map<Long, Integer> dsMap = mapPresetToInServiceAssets(preset, net);
@@ -1263,7 +1891,6 @@ public class ResilienceService {
                 out.put(assetId, parseDsIndex(code, toDouble(row.get("score"), -1)));
             }
         } catch (RuntimeException ignored) {
-            // 若查询无记录，上层默认回退为 DS0
         }
         return out;
     }

@@ -54,15 +54,34 @@ public class AnalysisStore {
         try{return mapper.readValue(rows.get(0),new TypeReference<>(){});}catch(Exception e){throw new IllegalStateException("无法读取分析结果",e);}
     }
 
-    public List<Map<String,Object>> recent(String type){return jdbc.queryForList("""
-        SELECT t.id,CONCAT(t.task_type,'-',LPAD(t.id,6,'0')) taskCode,t.task_name taskName,
-               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.hazardType')),
-                        JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.eventType')),t.task_type) moduleType,
-               t.status,t.created_at createdAt,t.completed_at completedAt,
-               (SELECT JSON_UNQUOTE(JSON_EXTRACT(r.result_json,'$.riskLevel')) FROM analysis_result r
-                WHERE r.task_id=t.id AND r.result_scope='SUMMARY' ORDER BY r.id DESC LIMIT 1) riskLevel
-        FROM analysis_task t WHERE t.task_type=? ORDER BY t.created_at DESC,t.id DESC LIMIT 10
-        """,type);}
+    public List<Map<String,Object>> recent(String type){
+        List<Map<String,Object>> tasks = new java.util.ArrayList<>(jdbc.queryForList("""
+            SELECT t.id,CONCAT(t.task_type,'-',LPAD(t.id,6,'0')) taskCode,t.task_name taskName,
+                   COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.hazardType')),
+                            JSON_UNQUOTE(JSON_EXTRACT(t.input_json,'$.eventType')),t.task_type) moduleType,
+                   t.status,t.created_at createdAt,t.completed_at completedAt
+            FROM analysis_task t WHERE t.task_type=? ORDER BY t.created_at DESC,t.id DESC LIMIT 10
+            """,type));
+        if(tasks.isEmpty()) return tasks;
+        List<Object> ids = new java.util.ArrayList<>(tasks.size());
+        for(Map<String,Object> t : tasks) ids.add(t.get("id"));
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        Map<Long,String> riskMap = new java.util.HashMap<>();
+        List<Map<String,Object>> riskRows = new java.util.ArrayList<>(jdbc.queryForList(
+            "SELECT id,task_id,CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.riskLevel')) AS CHAR(64)) riskLevel FROM analysis_result WHERE task_id IN ("+placeholders+") AND result_scope='SUMMARY'",
+            ids.toArray()
+        ));
+        riskRows.sort(java.util.Comparator.comparingLong(r -> ((Number) r.get("id")).longValue()));
+        riskRows.forEach(r -> {
+            Object tid = r.get("task_id");
+            if(tid instanceof Number n && r.get("riskLevel") != null) riskMap.put(n.longValue(), String.valueOf(r.get("riskLevel")));
+        });
+        for(Map<String,Object> t : tasks){
+            Object tid = t.get("id");
+            t.put("riskLevel", tid instanceof Number n ? riskMap.get(n.longValue()) : null);
+        }
+        return tasks;
+    }
 
     private String write(Object value){try{return mapper.writeValueAsString(value);}catch(Exception e){throw new IllegalArgumentException("JSON 数据无效",e);}}
 }

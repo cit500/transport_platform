@@ -20,8 +20,11 @@ const bootstrap = reactive({
     disasterTasks: [],
     assets: [],
     recentTasks: [],
+    emergencyStations: [],
+    criticalAssets: [],
+    baseline: {},
     priorities: [
-        { value: 'criticality_first', label: '关键通道影响优先' },
+        { value: 'criticality_first', label: '关键影响优先' },
         { value: 'duration_asc', label: '短工期优先' },
         { value: 'severity_desc', label: '重损优先' }
     ],
@@ -36,11 +39,15 @@ const form = reactive({
     priority: 'criticality_first'
 });
 
+const assetOverrides = reactive({});
 const result = ref(null);
 const previousRun = ref(null);
 const loading = ref(false);
 const networkState = ref('normal'); // 'normal' | 'post' | 'recovery'
+const roadViewMode = ref('status'); // 'status' | 'corridors' | 'isolated'
 const bottomTab = ref('curve');     // 'curve' | 'od' | 'gantt' | 'logs'
+const curveMode = ref('network');   // 'network' | 'asset'
+const curveAssetId = ref(null);
 const playbackDay = ref(0);
 const playing = ref(false);
 const onlyUnreachableOd = ref(false);
@@ -113,7 +120,7 @@ const activeScenarioMeta = computed(() => {
         return {
             name: task ? task.taskName : `灾害任务 #${disasterTaskId}`,
             description: task
-                ? `联动已保存灾害任务（${task.moduleType || 'DISASTER'} · ${task.riskLevel || '--'}），受损桥隧 ${task.damagedCount ?? 0} 座`
+                ? `联动灾害任务（${task.moduleType || 'DISASTER'} · ${task.riskLevel || '--'}），可下方微调单设施 DS 等级`
                 : '已选择历史灾害任务',
             assets: task?.assets || []
         };
@@ -123,6 +130,17 @@ const activeScenarioMeta = computed(() => {
         ? { name: demo.name, description: demo.description, assets: demo.assets || [] }
         : { name: '等待情景加载', description: '正在连接后台数据…', assets: [] };
 });
+
+function effectivePreviewDs(asset) {
+    const ov = assetOverrides[String(asset.assetId)];
+    return ov || asset.damageState || 'DS0';
+}
+
+function updateAssetOverride(asset, value) {
+    const idKey = String(asset.assetId);
+    if (value === asset.damageState) delete assetOverrides[idKey];
+    else assetOverrides[idKey] = value;
+}
 
 const activeDay = computed(() => {
     if (!result.value) return 0;
@@ -136,20 +154,33 @@ const activeChartDay = computed(() => {
     return Number(activeDay.value || 0);
 });
 
+function snapDayKey(day) {
+    const rows = result.value?.timeline || [];
+    if (!rows.length) return '0';
+    let best = Number(rows[0].day || 0);
+    for (const row of rows) {
+        const d = Number(row.day || 0);
+        if (d <= day) best = d;
+        else break;
+    }
+    return String(best);
+}
+
 const timelineStepAtDay = computed(() => {
     const rows = result.value?.timeline || [];
     if (!rows.length) return null;
     if (networkState.value === 'normal') {
-        return { day: 0, fs: 1, fd: 1, ft: 1, fr: 1, completedCount: result.value?.tasks?.length || 0, remainingCount: 0 };
+        return { day: 0, n: 1, d: 1, t: 1, f: 1, completedCount: result.value?.tasks?.length || 0, remainingCount: 0 };
     }
-    const day = Number(activeDay.value || 0);
-    let current = rows[0];
-    for (const row of rows) {
-        if (Number(row.day || 0) <= day) current = row;
-        else break;
-    }
-    return current;
+    const key = Number(snapDayKey(Number(activeDay.value || 0)));
+    return rows.find((r) => Number(r.day || 0) === key) || rows[0];
 });
+
+const emergencyStations = computed(() => result.value?.emergencyStations || bootstrap.emergencyStations || []);
+
+const criticalRanking = computed(() => result.value?.criticalAssets || bootstrap.criticalAssets || []);
+
+const baselineSummary = computed(() => result.value?.baseline || bootstrap.baseline || {});
 
 const currentAssets = computed(() => {
     if (!result.value) {
@@ -165,22 +196,45 @@ const currentAssets = computed(() => {
             ...a,
             id: a.assetId,
             status: 'PASS',
-            currentDsIndex: 0
+            currentDsIndex: 0,
+            stageLabel: '正常基准'
         }));
     }
     const day = Number(activeDay.value || 0);
     return assets.map((a) => {
         const ds = Number(a.dsIndex || 0);
+        const eOpen = a.emergencyOpenDay == null ? null : Number(a.emergencyOpenDay);
         const finishDay = Number(a.finishDay || 0);
-        const repaired = ds > 0 && finishDay > 0 && finishDay <= day;
-        const effectiveDs = repaired ? 0 : ds;
+
+        let effectiveDs = ds;
+        let stageLabel = '未受损';
+        if (ds > 0) {
+            if (finishDay > 0 && day >= finishDay) {
+                effectiveDs = 0;
+                stageLabel = '永久完工（绿）';
+            } else if (ds >= 3 && eOpen != null && day >= eOpen) {
+                effectiveDs = 2; // 红转黄：应急抢通限行开放
+                stageLabel = '应急抢通限行（黄）';
+            } else if (ds === 2) {
+                effectiveDs = 2;
+                stageLabel = '降效限行（黄）';
+            } else if (ds === 1) {
+                effectiveDs = 1;
+                stageLabel = '轻损开放';
+            } else {
+                effectiveDs = ds;
+                stageLabel = '阻断封闭（红）';
+            }
+        }
         const status = effectiveDs >= 3 ? 'BLOCKED' : effectiveDs === 2 ? 'CONDITIONAL' : 'PASS';
         return {
             ...a,
             id: a.assetId,
             status,
-            repaired,
-            currentDsIndex: effectiveDs
+            repaired: ds > 0 && effectiveDs === 0,
+            emergencyOpened: ds >= 3 && effectiveDs === 2,
+            currentDsIndex: effectiveDs,
+            stageLabel
         };
     });
 });
@@ -206,17 +260,51 @@ const currentRoadResults = computed(() => Array.from(currentRoadStateById.value.
 
 const mapRoadOverlays = computed(() => {
     if (!result.value) return [];
-    const colorMap = { BLOCKED: '#ff5669', CONDITIONAL: '#efd253', PASS: '#35da87' };
-    return Array.from(currentRoadStateById.value.values())
-        .filter((r) => Array.isArray(r.points) && r.points.length >= 2)
-        .map((r) => ({
-            points: r.points,
-            style: {
-                color: colorMap[r.status] || '#35da87',
-                weight: r.status === 'PASS' ? 4.2 : 5.5,
-                opacity: 0.94
+    const geometries = result.value.edgeGeometries || {};
+
+    if (networkState.value === 'normal' || roadViewMode.value === 'status') {
+        const colorMap = { BLOCKED: '#ff5669', CONDITIONAL: '#efd253', PASS: '#35da87' };
+        return Array.from(currentRoadStateById.value.values())
+            .filter((r) => Array.isArray(r.points) && r.points.length >= 2)
+            .map((r) => ({
+                points: r.points,
+                style: {
+                    color: colorMap[r.status] || '#35da87',
+                    weight: r.status === 'PASS' ? 4.2 : 5.5,
+                    opacity: 0.94
+                }
+            }));
+    }
+
+    const dayKey = snapDayKey(Number(activeDay.value || 0));
+    const overlays = [];
+
+    if (roadViewMode.value === 'corridors') {
+        const snap = result.value.corridorOverlaysByDay?.[dayKey] || {};
+        for (const eid of snap.detourEdgeIds || []) {
+            const pts = geometries[String(eid)];
+            if (Array.isArray(pts) && pts.length >= 2) {
+                overlays.push({ points: pts, style: { color: '#f6c85f', weight: 4.4, opacity: 0.88, dashArray: '7 5' } });
             }
-        }));
+        }
+        for (const eid of snap.blockedEdgeIds || []) {
+            const pts = geometries[String(eid)];
+            if (Array.isArray(pts) && pts.length >= 2) {
+                overlays.push({ points: pts, style: { color: '#ff5669', weight: 5.8, opacity: 0.96 } });
+            }
+        }
+        return overlays;
+    }
+
+    // isolated: 孤立 / 脱离最大连通分量路段
+    const isoIds = result.value.isolatedEdgeIdsByDay?.[dayKey] || [];
+    for (const eid of isoIds) {
+        const pts = geometries[String(eid)];
+        if (Array.isArray(pts) && pts.length >= 2) {
+            overlays.push({ points: pts, style: { color: '#e85dff', weight: 4.8, opacity: 0.92 } });
+        }
+    }
+    return overlays;
 });
 
 const cardAsset = computed(() => {
@@ -229,21 +317,32 @@ const cardSubtitle = computed(() => {
     if (!a) return '';
     if (!result.value) return '未开始韧性评估';
     if (Number(a.dsIndex || 0) === 0) return '初始损伤 DS0 · 未受损';
-    const crewText = a.crewId ? `#${a.crewId}队（第${a.startDay}→${a.finishDay}天）` : '';
-    return a.repaired
-        ? `初始 DS${a.dsIndex} · 已完工恢复（第${a.finishDay}天）`
-        : `受损 DS${a.dsIndex} · ${crewText}`;
+    const ePart = a.emergencyOpenDay ? `抢通 第${a.emergencyOpenDay}天 · ` : '';
+    return `初始 DS${a.dsIndex} · ${a.stageLabel || ''}（${ePart}完工 第${a.finishDay}天）`;
 });
 
 const cardFacts = computed(() => {
     const a = cardAsset.value;
     if (!a || !result.value) return [];
-    const etaNow = a.currentDsIndex === 0 ? '100%' : `${Math.round(Number(a.initialEta || 0) * 100)}%`;
     return [
-        { label: '当前功能保持 η', value: etaNow },
-        { label: '工期 / 完工', value: a.durationDay ? `${a.durationDay}天（第${a.finishDay}天）` : '无需抢修' },
+        { label: '当前阶段', value: a.stageLabel || '--' },
+        { label: '施工队', value: a.crewId ? `#${a.crewId} 队` : '无需抢修' },
+        { label: '应急抢通 / 永久完工', value: a.emergencyOpenDay ? `第${a.emergencyOpenDay}d / 第${a.finishDay}d` : a.finishDay ? `— / 第${a.finishDay}d` : '无需' },
         { label: '关联走廊', value: `${a.affectedOdCount ?? 0} 条` }
     ];
+});
+
+const damagedAssetCurveOptions = computed(() =>
+    (result.value?.assets || []).filter((a) => Number(a.dsIndex || 0) > 0)
+);
+
+const selectedAssetCurve = computed(() => {
+    const curves = result.value?.assetCurves || {};
+    if (curveAssetId.value != null && curves[String(curveAssetId.value)]) {
+        return curves[String(curveAssetId.value)];
+    }
+    const firstDamaged = damagedAssetCurveOptions.value[0];
+    return firstDamaged ? curves[String(firstDamaged.assetId)] || null : null;
 });
 
 const activeOdList = computed(() => {
@@ -257,31 +356,15 @@ const activeOdList = computed(() => {
             displayDetour: 1.0
         }));
     }
-    const day = Number(activeDay.value || 0);
-    const snapMap = result.value?.odSnapshotsByDay || {};
-    const keys = Object.keys(snapMap).map(Number).filter((k) => Number.isFinite(k)).sort((a, b) => a - b);
-    let snapKey = keys[0] ?? 0;
-    for (const k of keys) {
-        if (k <= day) snapKey = k;
-        else break;
-    }
-    const snapById = new Map((snapMap[String(snapKey)] || []).map((s) => [Number(s.odDemandId), s]));
+    const snapKey = snapDayKey(Number(activeDay.value || 0));
+    const snapList = result.value?.odSnapshotsByDay?.[snapKey] || [];
+    const snapById = new Map(snapList.map((s) => [Number(s.odDemandId), s]));
     return baseOds.map((o) => {
         const snap = snapById.get(Number(o.odDemandId));
         if (!snap) {
-            return {
-                ...o,
-                displayReachable: o.reachable,
-                displayTime: o.postTime,
-                displayDetour: o.detourRatio
-            };
+            return { ...o, displayReachable: o.reachable, displayTime: o.postTime, displayDetour: o.detourRatio };
         }
-        return {
-            ...o,
-            displayReachable: snap.reachable,
-            displayTime: snap.travelTime,
-            displayDetour: snap.detourRatio
-        };
+        return { ...o, displayReachable: snap.reachable, displayTime: snap.travelTime, displayDetour: snap.detourRatio };
     });
 });
 
@@ -300,7 +383,6 @@ const comparisonDiff = computed(() => {
     const prev = previousRun.value;
     const cur = result.value;
     const scoreDiff = Number(cur.resilienceScore || 0) - Number(prev.resilienceScore || 0);
-    const postFrDiff = (Number(cur.postFr || 0) - Number(prev.postFr || 0)) * 100;
     let t90Text = '';
     if (cur.t90Day != null && prev.t90Day != null) {
         const d = cur.t90Day - prev.t90Day;
@@ -311,22 +393,12 @@ const comparisonDiff = computed(() => {
         t90Text = '窗口内未达标';
     }
     const notes = [];
-    if (cur.params?.crews !== prev.params?.crews) {
-        notes.push(`${prev.params?.crews}→${cur.params?.crews} 队`);
-    }
-    if (cur.params?.priority !== prev.params?.priority) {
-        notes.push('切换策略');
-    }
-    if (cur.params?.horizonDay !== prev.params?.horizonDay) {
-        notes.push(`窗口 ${prev.params?.horizonDay}→${cur.params?.horizonDay} 天`);
-    }
-    if (cur.scenarioId !== prev.scenarioId) {
-        notes.push('切换情景');
-    }
+    if (cur.params?.crews !== prev.params?.crews) notes.push(`${prev.params?.crews}→${cur.params?.crews} 队`);
+    if (cur.params?.priority !== prev.params?.priority) notes.push('切换策略');
+    if (cur.scenarioId !== prev.scenarioId) notes.push('切换情景');
     return {
         label: notes.length ? `较上次试算（${notes.join(' · ')}）` : '较上次试算',
         scoreDiff: Math.round(scoreDiff * 10) / 10,
-        postFrDiff: Math.round(postFrDiff * 10) / 10,
         t90Text
     };
 });
@@ -342,17 +414,17 @@ function levelClass(level) {
     return '';
 }
 
-function ganttStyle(task) {
+function segmentStyle(start, end) {
     const max = ganttMaxDay.value;
-    const left = Math.min(100, Math.max(0, (Number(task.startDay || 0) / max) * 100));
-    const right = Math.min(100, Math.max(left + 1.5, (Number(task.finishDay || 0) / max) * 100));
+    const left = Math.min(100, Math.max(0, (Number(start || 0) / max) * 100));
+    const right = Math.min(100, Math.max(left + 1.2, (Number(end || 0) / max) * 100));
     return {
         left: `${left.toFixed(2)}%`,
         width: `${(right - left).toFixed(2)}%`
     };
 }
 
-function focusAsset(asset) {
+function focusAsset(asset, openSingleCurve = false) {
     const id = asset?.assetId ?? asset?.id;
     if (id == null) return;
     selectedAssetId.value = Number(id);
@@ -361,6 +433,18 @@ function focusAsset(asset) {
     if (full?.latitude != null && full?.longitude != null) {
         mapRef.value?.focusGently(full.latitude, full.longitude);
     }
+    if (openSingleCurve && result.value?.assetCurves?.[String(id)]) {
+        curveAssetId.value = Number(id);
+        curveMode.value = 'asset';
+        bottomTab.value = 'curve';
+    }
+}
+
+function openAssetCurve(asset) {
+    if (!asset?.assetId) return;
+    curveAssetId.value = Number(asset.assetId);
+    curveMode.value = 'asset';
+    bottomTab.value = 'curve';
 }
 
 async function run() {
@@ -373,22 +457,25 @@ async function run() {
         crews: Number(form.crews || 3),
         startDay: Number(form.startDay || 1),
         horizonDay: Number(form.horizonDay || 180),
-        priority: form.priority
+        priority: form.priority,
+        assetOverrides: { ...assetOverrides }
     };
-    addLog(`开始韧性试算：${activeScenarioMeta.value.name} · ${payload.crews} 支施工队 · 窗口 ${payload.horizonDay} 天。`);
+    addLog(`开始 N-D-T 评估：${activeScenarioMeta.value.name} · ${payload.crews} 队 · 窗口 ${payload.horizonDay} 天。`);
     try {
         const next = await api('/resilience/evaluate', {
             method: 'POST',
             body: JSON.stringify(payload)
         });
-        if (result.value) {
-            previousRun.value = result.value;
-        }
+        if (result.value) previousRun.value = result.value;
         result.value = next;
         networkState.value = 'post';
         playbackDay.value = 0;
+        const firstTask = next.tasks?.[0];
+        if (firstTask && !next.assetCurves?.[String(curveAssetId.value)]) {
+            curveAssetId.value = Number(firstTask.assetId);
+        }
         const t90Desc = next.t90Reached ? `T90 = ${next.t90Day} 天` : '窗口内未达 90%';
-        addLog(`试算完成（${next.computeMs ?? '--'} ms）：动态韧性分 ${Number(next.resilienceScore || 0).toFixed(1)}，初始 FR=${pct(next.postFr)}，${t90Desc}。`);
+        addLog(`试算完成（${next.computeMs ?? '--'} ms）：韧性分 ${Number(next.resilienceScore || 0).toFixed(1)}，初值 N=${pct(next.postN)} D=${pct(next.postD)} T=${pct(next.postT)} F=${pct(next.postF)}，${t90Desc}。`);
         ui.toast('路网韧性试算完成', 'success');
     } catch (e) {
         addLog(`试算失败：${e.message}`);
@@ -403,10 +490,13 @@ function reset() {
     result.value = null;
     previousRun.value = null;
     networkState.value = 'normal';
+    roadViewMode.value = 'status';
+    curveMode.value = 'network';
     playbackDay.value = 0;
     selectedAssetId.value = null;
     cardAssetId.value = null;
     selectedHistoryId.value = '';
+    for (const k of Object.keys(assetOverrides)) delete assetOverrides[k];
     mapRef.value?.reset();
     addLog('已重置本次路网韧性评估。');
 }
@@ -418,11 +508,8 @@ async function restore(id) {
         const loaded = await api(`/resilience/tasks/${id}`);
         if (result.value) previousRun.value = result.value;
         result.value = loaded;
-        if (loaded.disasterTaskId) {
-            form.scenarioKey = `disaster:${loaded.disasterTaskId}`;
-        } else if (loaded.scenarioId) {
-            form.scenarioKey = `demo:${loaded.scenarioId}`;
-        }
+        if (loaded.disasterTaskId) form.scenarioKey = `disaster:${loaded.disasterTaskId}`;
+        else if (loaded.scenarioId) form.scenarioKey = `demo:${loaded.scenarioId}`;
         if (loaded.params) {
             form.crews = loaded.params.crews ?? 3;
             form.horizonDay = loaded.params.horizonDay ?? 180;
@@ -459,7 +546,8 @@ async function confirmSave() {
                     crews: Number(form.crews || 3),
                     startDay: Number(form.startDay || 1),
                     horizonDay: Number(form.horizonDay || 180),
-                    priority: form.priority
+                    priority: form.priority,
+                    assetOverrides: { ...assetOverrides }
                 }
             })
         });
@@ -470,10 +558,12 @@ async function confirmSave() {
             taskName: saved.taskName,
             status: 'SUCCESS'
         });
-        const refreshed = await api('/resilience/bootstrap');
-        bootstrap.recentTasks = refreshed.recentTasks || [];
+        bootstrap.recentTasks = [
+            { id: saved.id, taskCode: saved.taskCode, taskName: saved.taskName, status: 'SUCCESS' },
+            ...(bootstrap.recentTasks || []).filter((t) => Number(t.id) !== Number(saved.id))
+        ];
         await platform.loadDashboard(true);
-        addLog(`任务已落库：${saved.taskName}（${saved.taskCode}），首页大屏韧性指标已同步更新。`);
+        addLog(`任务已落库：${saved.taskName}（${saved.taskCode}），首页大屏已同步更新。`);
         ui.toast('韧性评估任务已保存，首页大屏已同步', 'success');
         saveDialog.open = false;
     } catch (e) {
@@ -490,12 +580,18 @@ function switchState(state) {
     }
     if (state !== 'recovery') stopPlayback();
     networkState.value = state;
-    if (state === 'recovery' && playbackDay.value === 0) {
-        playbackDay.value = 0;
+}
+
+function switchRoadView(mode) {
+    if (mode !== 'status' && !result.value) {
+        ui.toast('请先执行韧性评估试算');
+        return;
     }
+    roadViewMode.value = mode;
 }
 
 watch(() => form.scenarioKey, () => {
+    for (const k of Object.keys(assetOverrides)) delete assetOverrides[k];
     addLog(`切换情景：${activeScenarioMeta.value.name}`);
 });
 
@@ -512,12 +608,10 @@ onMounted(async () => {
             form.startDay = data.defaults.startDay ?? 1;
             form.horizonDay = data.defaults.horizonDay ?? 180;
             form.priority = data.defaults.priority ?? 'criticality_first';
-            if (data.defaults.scenarioId) {
-                form.scenarioKey = `demo:${data.defaults.scenarioId}`;
-            }
+            if (data.defaults.scenarioId) form.scenarioKey = `demo:${data.defaults.scenarioId}`;
         }
         await platform.loadMap('regions');
-        addLog(`引擎就绪：${bootstrap.network?.assetCount ?? 0} 座在役桥隧 · ${bootstrap.network?.odCount ?? 0} 条跨区代表性 OD 走廊。`);
+        addLog(`基准就绪：${bootstrap.network?.odCount ?? 0} 组 OD · ${bootstrap.network?.assetCount ?? 0} 座桥隧 · ${bootstrap.network?.emergencyStationCount ?? 0} 处应急接入点（N₀=D₀=T₀=F₀=100%）。`);
     } catch (e) {
         ui.toast('路网韧性评估后台尚未连接');
         addLog(e.message);
@@ -534,10 +628,19 @@ onBeforeUnmount(() => stopPlayback());
     <div class="resilience-workbench">
         <CommandHeader />
         <main class="heavy-main resilience-main">
-            <!-- 左栏：3 个暗玻面板 -->
+            <!-- 左栏：3 面板 -->
             <aside class="heavy-column heavy-left-column">
                 <section class="tech-panel resilience-scenario-panel">
-                    <h2 class="tech-panel-title">灾后路网情景</h2>
+                    <h2 class="tech-panel-title">灾前基准与灾后情景</h2>
+                    <div class="baseline-strip">
+                        <span>监测 OD <b>{{ baselineSummary.odCount ?? 0 }}</b> 组 · 在役桥隧 <b>{{ baselineSummary.assetCount ?? 0 }}</b> 座 · 应急点 <b>{{ baselineSummary.emergencyStationCount ?? 0 }}</b> 处</span>
+                        <div class="baseline-strip-norm">
+                            <span>N₀ = 100%</span>
+                            <span>D₀ = 100%</span>
+                            <span>T₀ = 100%</span>
+                            <span>F₀ = 100%</span>
+                        </div>
+                    </div>
                     <label class="field-label">情景来源
                         <select v-model="form.scenarioKey">
                             <optgroup label="内置典型演示情景">
@@ -560,7 +663,13 @@ onBeforeUnmount(() => stopPlayback());
                         <div v-for="a in activeScenarioMeta.assets" :key="a.assetId"
                              class="scenario-asset-chip" @click="focusAsset(a)">
                             <span class="scenario-asset-name">{{ a.assetName }}</span>
-                            <span class="ds-pill" :class="`ds-${a.damageState}`">{{ a.damageState }}</span>
+                            <select class="ds-inline-select"
+                                    :class="`ds-${effectivePreviewDs(a)}`"
+                                    :value="effectivePreviewDs(a)"
+                                    @click.stop
+                                    @change="updateAssetOverride(a, $event.target.value)">
+                                <option v-for="ds in ['DS0', 'DS1', 'DS2', 'DS3', 'DS4']" :key="ds" :value="ds">{{ ds }}</option>
+                            </select>
                         </div>
                     </div>
                 </section>
@@ -607,30 +716,32 @@ onBeforeUnmount(() => stopPlayback());
                 </section>
 
                 <section class="tech-panel resilience-queue-panel">
-                    <h2 class="tech-panel-title">抢修排程队列</h2>
+                    <h2 class="tech-panel-title">应急抢修排程队列</h2>
                     <div v-if="result?.tasks?.length" class="repair-queue-list scroll-region">
                         <article v-for="task in result.tasks" :key="task.assetId"
                                  class="repair-queue-item"
                                  :class="[`ds-${task.damageState}`, { 'is-selected': Number(selectedAssetId) === Number(task.assetId) }]"
-                                 @click="focusAsset(task)">
+                                 @click="focusAsset(task, true)">
                             <div class="repair-queue-top">
                                 <strong>{{ task.rank }}. {{ task.assetName }}</strong>
                                 <span class="ds-pill" :class="`ds-${task.damageState}`">{{ task.damageState }}</span>
                             </div>
                             <div class="repair-queue-meta">
-                                <span class="crew-badge">#{{ task.crewId }} 施工队</span>
-                                <span>第 {{ task.startDay }} → {{ task.finishDay }} 天（{{ task.durationDay }}d）</span>
+                                <span class="crew-badge">#{{ task.crewId }} 队</span>
+                                <span v-if="task.unlockedByEmergencyPass" class="unlock-badge">抢通解锁</span>
+                                <span>
+                                    {{ task.emergencyOpenDay
+                                        ? `第 ${task.startDay}→通${task.emergencyOpenDay}→完${task.finishDay}d`
+                                        : `第 ${task.startDay}→完${task.finishDay}d` }}
+                                </span>
                             </div>
-                            <span v-if="task.statusAtHorizon !== 'completed'" class="after-horizon-tag">
-                                {{ task.statusAtHorizon === 'in_progress' ? '窗口内施工中（跨越评价窗口）' : '窗口后排队待修' }}
-                            </span>
                         </article>
                     </div>
-                    <p v-else class="empty-tip">点击「开始韧性评估」后生成分队抢修时序。</p>
+                    <p v-else class="empty-tip">基于应急点可达性生成两阶段排程；点击行项可定位并切换查看单座恢复曲线。</p>
                 </section>
             </aside>
 
-            <!-- 中栏：地图 + 恢复回放 + 4 页签底栏 -->
+            <!-- 中栏：地图 + 双排切换 + 回放条 + 4 页签底栏 -->
             <section class="heavy-column heavy-center-column">
                 <section class="heavy-map-panel resilience-map-panel">
                     <TransportMap ref="mapRef"
@@ -640,23 +751,34 @@ onBeforeUnmount(() => stopPlayback());
                                   :routes="mapRoadOverlays"
                                   :auto-fit-routes="false"
                                   :assets="currentAssets"
+                                  :emergency-points="emergencyStations"
                                   :selected-asset-id="selectedAssetId"
                                   :default-base="base"
                                   :default-layer-visibility="{ regions: false, roads: false, assets: true }"
-                                  :center="[29.56, 106.56]"
-                                  :zoom="10"
-                                  @asset-click="focusAsset($event)"
+                                  :center="[29.65, 106.85]"
+                                  :zoom="9"
+                                  @asset-click="focusAsset($event, curveMode === 'asset')"
                                   @map-click="cardAssetId = null" />
 
                     <div class="cm-map-top">
                         <div class="cm-map-top-center">
-                            <div class="resilience-state-switch" role="tablist" aria-label="路网阶段切换">
-                                <button type="button" :class="{ 'is-active': networkState === 'normal' }"
-                                        @click="switchState('normal')">正常状态</button>
-                                <button type="button" :disabled="!result" :class="{ 'is-active': networkState === 'post' }"
-                                        @click="switchState('post')">灾后初始</button>
-                                <button type="button" :disabled="!result" :class="{ 'is-active': networkState === 'recovery' }"
-                                        @click="switchState('recovery')">恢复过程</button>
+                            <div class="resilience-top-hud">
+                                <div class="resilience-state-switch" role="tablist" aria-label="路网阶段切换">
+                                    <button type="button" :class="{ 'is-active': networkState === 'normal' }"
+                                            @click="switchState('normal')">正常基准</button>
+                                    <button type="button" :disabled="!result" :class="{ 'is-active': networkState === 'post' }"
+                                            @click="switchState('post')">灾后初始</button>
+                                    <button type="button" :disabled="!result" :class="{ 'is-active': networkState === 'recovery' }"
+                                            @click="switchState('recovery')">恢复过程</button>
+                                </div>
+                                <div class="resilience-roadview-switch" role="tablist" aria-label="路网视角切换">
+                                    <button type="button" :class="{ 'is-active': roadViewMode === 'status' }"
+                                            @click="switchRoadView('status')">通行状态</button>
+                                    <button type="button" :disabled="!result" :class="{ 'is-active': roadViewMode === 'corridors' }"
+                                            @click="switchRoadView('corridors')">受影响绕行走廊</button>
+                                    <button type="button" :disabled="!result" :class="{ 'is-active': roadViewMode === 'isolated' }"
+                                            @click="switchRoadView('isolated')">孤立受影响路段</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -675,9 +797,19 @@ onBeforeUnmount(() => stopPlayback());
 
                     <div class="cm-map-bottom-center">
                         <div class="resilience-legend-inline">
-                            <span><i class="l-normal"></i>正常 / 已修复</span>
-                            <span><i class="l-reduced"></i>降效通行</span>
-                            <span><i class="l-blocked"></i>阻断封闭</span>
+                            <template v-if="roadViewMode === 'corridors'">
+                                <span><i class="l-detour"></i>绕行走廊</span>
+                                <span><i class="l-blocked"></i>中断通道</span>
+                            </template>
+                            <template v-else-if="roadViewMode === 'isolated'">
+                                <span><i class="l-isolated"></i>脱离连通分量/受阻边</span>
+                            </template>
+                            <template v-else>
+                                <span><i class="l-normal"></i>正常/完工</span>
+                                <span><i class="l-reduced"></i>抢通(黄)</span>
+                                <span><i class="l-blocked"></i>阻断(红)</span>
+                            </template>
+                            <span><i class="l-station">援</i>应急点</span>
                         </div>
                     </div>
 
@@ -689,8 +821,10 @@ onBeforeUnmount(() => stopPlayback());
                                :max="Number(result?.params?.horizonDay || form.horizonDay || 180)" />
                         <div class="recovery-readout">
                             <strong>第 {{ playbackDay }} / {{ result?.params?.horizonDay || form.horizonDay }} 天</strong>
-                            <em>FR(t) {{ pct(timelineStepAtDay?.fr) }}</em>
-                            <span>已修 {{ timelineStepAtDay?.completedCount ?? 0 }}/{{ result?.tasks?.length ?? 0 }} 座</span>
+                            <em>F {{ pct(timelineStepAtDay?.f) }}</em>
+                            <span>N {{ pct(timelineStepAtDay?.n) }}</span>
+                            <span>D {{ pct(timelineStepAtDay?.d) }}</span>
+                            <span>T {{ pct(timelineStepAtDay?.t) }}</span>
                         </div>
                     </div>
 
@@ -702,25 +836,45 @@ onBeforeUnmount(() => stopPlayback());
                                   :status="cardAsset?.status || 'PENDING_DATA'"
                                   :subtitle="cardSubtitle"
                                   :basic-facts="cardFacts"
-                                  :readonly="true"
+                                  :show-detail-action="false"
+                                  :readonly="!result || Number(cardAsset?.dsIndex || 0) === 0"
+                                  evaluate-label="查看恢复曲线"
+                                  @evaluate="openAssetCurve(cardAsset)"
                                   @close="cardAssetId = null" />
                 </section>
 
                 <section class="heavy-bottom-panel resilience-bottom-panel">
-                    <div class="bottom-tabs">
-                        <button v-for="t in [['curve', '动态恢复曲线'], ['od', 'OD 走廊影响'], ['gantt', '抢修甘特清单'], ['logs', '任务日志']]"
-                                :key="t[0]" type="button" :class="{ 'is-active': bottomTab === t[0] }"
-                                @click="bottomTab = t[0]">{{ t[1] }}</button>
+                    <div class="resilience-bottom-bar">
+                        <div class="bottom-tabs">
+                            <button v-for="t in [['curve', '恢复曲线'], ['od', 'OD 走廊影响'], ['gantt', '抢修进度条'], ['logs', '任务日志']]"
+                                    :key="t[0]" type="button" :class="{ 'is-active': bottomTab === t[0] }"
+                                    @click="bottomTab = t[0]">{{ t[1] }}</button>
+                        </div>
+                        <div v-if="bottomTab === 'curve' && result" class="curve-mode-switch">
+                            <button type="button" :class="{ 'is-active': curveMode === 'network' }"
+                                    @click="curveMode = 'network'">全网曲线</button>
+                            <button type="button" :class="{ 'is-active': curveMode === 'asset' }"
+                                    :disabled="!damagedAssetCurveOptions.length"
+                                    @click="curveMode = 'asset'">单座桥隧恢复曲线</button>
+                            <select v-if="curveMode === 'asset' && damagedAssetCurveOptions.length"
+                                    v-model.number="curveAssetId">
+                                <option v-for="a in damagedAssetCurveOptions" :key="a.assetId" :value="Number(a.assetId)">
+                                    {{ a.assetName }}（{{ a.damageState }}）
+                                </option>
+                            </select>
+                        </div>
                     </div>
 
                     <div class="resilience-bottom-body scroll-region">
                         <template v-if="bottomTab === 'curve'">
                             <ResilienceCurveChart v-if="result?.timeline?.length"
+                                                  :mode="curveMode"
                                                   :timeline="result.timeline"
+                                                  :asset-curve="selectedAssetCurve"
                                                   :horizon-day="Number(result.params?.horizonDay || form.horizonDay)"
                                                   :t90-day="result.t90Day"
                                                   :current-day="activeChartDay" />
-                            <p v-else class="empty-tip">完成韧性评估后，绘制全网 FR / FS / FD / FT 动态恢复阶梯曲线与 T90 标记。</p>
+                            <p v-else class="empty-tip">完成评估后绘制全网 F / N / D / T 阶梯恢复曲线与单座桥隧两阶段恢复曲线。</p>
                         </template>
 
                         <div v-else-if="bottomTab === 'od'" class="od-tab-wrap">
@@ -758,25 +912,41 @@ onBeforeUnmount(() => stopPlayback());
                             <p v-else class="empty-tip">{{ result ? '当前筛选条件下无中断 OD 走廊。' : '完成韧性评估后展示跨区代表性 OD 走廊影响明细。' }}</p>
                         </div>
 
-                        <div v-else-if="bottomTab === 'gantt'" class="gantt-list">
+                        <div v-else-if="bottomTab === 'gantt'">
                             <template v-if="result?.tasks?.length">
-                                <div v-for="task in result.tasks" :key="task.assetId" class="gantt-row" @click="focusAsset(task)">
-                                    <div class="gantt-asset">
-                                        <span>{{ task.assetName }}</span>
-                                        <span class="ds-pill" :class="`ds-${task.damageState}`">{{ task.damageState }}</span>
+                                <div class="gantt-legend">
+                                    <span><i class="g-emerg"></i>应急抢通段（红→黄限行开放）</span>
+                                    <span><i class="g-perm"></i>永久修复段（黄→绿完全恢复）</span>
+                                </div>
+                                <div class="gantt-list">
+                                    <div v-for="task in result.tasks" :key="task.assetId" class="gantt-row"
+                                         @click="focusAsset(task, true)">
+                                        <div class="gantt-asset">
+                                            <span>{{ task.assetName }}</span>
+                                            <span class="ds-pill" :class="`ds-${task.damageState}`">{{ task.damageState }}</span>
+                                        </div>
+                                        <span class="gantt-crew">#{{ task.crewId }} 队</span>
+                                        <div class="gantt-track"
+                                             :title="task.emergencyOpenDay
+                                                 ? `第 ${task.startDay} 天开工 → 第 ${task.emergencyOpenDay} 天抢通 → 第 ${task.finishDay} 天完工`
+                                                 : `第 ${task.startDay} 天开工 → 第 ${task.finishDay} 天永久完工`">
+                                            <span class="gantt-horizon-line"
+                                                  :style="{ left: `${Math.min(100, (Number(result.params?.horizonDay || 180) / ganttMaxDay) * 100)}%` }"></span>
+                                            <span v-if="activeChartDay != null" class="gantt-cursor-line"
+                                                  :style="{ left: `${Math.min(100, (activeChartDay / ganttMaxDay) * 100)}%` }"></span>
+                                            <div v-if="task.emergencyOpenDay" class="gantt-bar-emerg"
+                                                 :style="segmentStyle(task.startDay, task.emergencyOpenDay)"></div>
+                                            <div class="gantt-bar-perm"
+                                                 :class="{ 'has-emerg': Boolean(task.emergencyOpenDay) }"
+                                                 :style="segmentStyle(task.emergencyOpenDay || task.startDay, task.finishDay)"></div>
+                                        </div>
+                                        <span class="gantt-days">
+                                            {{ task.emergencyOpenDay ? `${task.startDay}→${task.emergencyOpenDay}→${task.finishDay}d` : `${task.startDay}→${task.finishDay}d` }}
+                                        </span>
                                     </div>
-                                    <span class="gantt-crew">#{{ task.crewId }} 队</span>
-                                    <div class="gantt-track" :title="`第 ${task.startDay} 至 ${task.finishDay} 天（共 ${task.durationDay} 天）`">
-                                        <span class="gantt-horizon-line"
-                                              :style="{ left: `${Math.min(100, (Number(result.params?.horizonDay || 180) / ganttMaxDay) * 100)}%` }"></span>
-                                        <span v-if="activeChartDay != null" class="gantt-cursor-line"
-                                              :style="{ left: `${Math.min(100, (activeChartDay / ganttMaxDay) * 100)}%` }"></span>
-                                        <div class="gantt-bar" :class="`ds-${task.damageState}`" :style="ganttStyle(task)"></div>
-                                    </div>
-                                    <span class="gantt-days">{{ task.startDay }}–{{ task.finishDay }} d</span>
                                 </div>
                             </template>
-                            <p v-else class="empty-tip">完成韧性评估后展示施工队甘特排程。</p>
+                            <p v-else class="empty-tip">完成韧性评估后展示两阶段施工队甘特进度条。</p>
                         </div>
 
                         <div v-else class="task-log-list">
@@ -788,13 +958,13 @@ onBeforeUnmount(() => stopPlayback());
                 </section>
             </section>
 
-            <!-- 右栏：综合总评、方案对比差值、瓶颈与建议 -->
+            <!-- 右栏：综合韧性总评 + N-1 关键桥隧识别 -->
             <aside class="heavy-column heavy-right-column">
                 <section class="tech-panel resilience-summary-panel">
                     <h2 class="tech-panel-title">综合韧性总评</h2>
                     <div class="resilience-score-hero">
                         <div class="resilience-score-main">
-                            <span>动态韧性指数（{{ result?.params?.horizonDay || form.horizonDay }}天均值）</span>
+                            <span>综合韧性分（{{ result?.params?.horizonDay || form.horizonDay }}天 F 均值）</span>
                             <strong>{{ result ? Number(result.resilienceScore || 0).toFixed(1) + ' 分' : '--' }}</strong>
                         </div>
                         <div class="resilience-score-meta">
@@ -807,11 +977,29 @@ onBeforeUnmount(() => stopPlayback());
                         </div>
                     </div>
 
-                    <div class="resilience-kpi-grid">
-                        <div><span>灾后初始 FR(0)</span><strong>{{ result ? pct(result.postFr) : '--' }}</strong></div>
-                        <div><span>交通可达率</span><strong>{{ result ? pct(result.postAccessibilityRate) : '--' }}</strong></div>
-                        <div><span>受损桥隧</span><strong>{{ result ? `${result.damagedAssetCount} / ${result.totalAssetCount} 座` : '--' }}</strong></div>
-                        <div><span>阻断 / 降效路</span><strong>{{ result ? `${result.blockedRoadCount} / ${result.reducedRoadCount} 条` : '--' }}</strong></div>
+                    <div class="ndtf-mini-grid">
+                        <div class="ndtf-mini-card">
+                            <span>N 路网结构（初 / 均）</span>
+                            <strong>{{ result ? `${pct(result.postN)} / ${pct(result.nAvg)}` : '--' }}</strong>
+                        </div>
+                        <div class="ndtf-mini-card">
+                            <span>D 路网冗余（初 / 均）</span>
+                            <strong>{{ result ? `${pct(result.postD)} / ${pct(result.dAvg)}` : '--' }}</strong>
+                        </div>
+                        <div class="ndtf-mini-card">
+                            <span>T 交通服务（初 / 均）</span>
+                            <strong>{{ result ? `${pct(result.postT)} / ${pct(result.tAvg)}` : '--' }}</strong>
+                        </div>
+                        <div class="ndtf-mini-card">
+                            <span>F 综合功能（初 / 均）</span>
+                            <strong>{{ result ? `${pct(result.postF)} / ${pct(result.fAvg)}` : '--' }}</strong>
+                        </div>
+                    </div>
+
+                    <div class="resilience-kpi-compact">
+                        <span>受损桥隧 <b>{{ result ? `${result.damagedAssetCount}/${result.totalAssetCount}` : '--' }}</b></span>
+                        <span>阻断/降效路 <b>{{ result ? `${result.blockedRoadCount}/${result.reducedRoadCount}` : '--' }}</b></span>
+                        <span>中断 OD <b>{{ result ? `${result.unreachableOdCount}/${result.totalOdCount}` : '--' }}</b></span>
                     </div>
 
                     <div v-if="comparisonDiff" class="comparison-diff-banner">
@@ -820,10 +1008,6 @@ onBeforeUnmount(() => stopPlayback());
                             韧性分
                             <em :class="comparisonDiff.scoreDiff >= 0 ? 'diff-pos' : 'diff-neg'">
                                 {{ comparisonDiff.scoreDiff >= 0 ? '+' : '' }}{{ comparisonDiff.scoreDiff }} 分
-                            </em>
-                            · 初始 FR
-                            <em :class="comparisonDiff.postFrDiff >= 0 ? 'diff-pos' : 'diff-neg'">
-                                {{ comparisonDiff.postFrDiff >= 0 ? '+' : '' }}{{ comparisonDiff.postFrDiff }}%
                             </em>
                             <template v-if="comparisonDiff.t90Text"> · {{ comparisonDiff.t90Text }}</template>
                         </span>
@@ -836,22 +1020,24 @@ onBeforeUnmount(() => stopPlayback());
                 </section>
 
                 <section class="tech-panel resilience-bottleneck-panel">
-                    <h2 class="tech-panel-title">关键瓶颈与抢修建议</h2>
-                    <div v-if="result?.bottlenecks?.length" class="bottleneck-list scroll-region">
-                        <article v-for="item in result.bottlenecks" :key="item.assetId"
+                    <h2 class="tech-panel-title">关键桥隧识别（N-1 测算）</h2>
+                    <div v-if="criticalRanking.length" class="bottleneck-list scroll-region">
+                        <article v-for="item in criticalRanking" :key="item.assetId"
                                  class="bottleneck-item"
-                                 :class="[`ds-${item.damageState}`, { 'is-selected': Number(selectedAssetId) === Number(item.assetId) }]"
+                                 :class="{
+                                     'is-critical': Number(item.fDropPct) >= 5 || Number(item.interruptedOdCount) > 0,
+                                     'is-warn': Number(item.fDropPct) >= 2 && Number(item.fDropPct) < 5 && Number(item.interruptedOdCount) === 0,
+                                     'is-selected': Number(selectedAssetId) === Number(item.assetId)
+                                 }"
                                  @click="focusAsset(item)">
                             <div class="bottleneck-head">
-                                <strong>{{ item.assetName }}</strong>
-                                <span class="bottleneck-impact">
-                                    {{ item.restoredOdCount > 0 ? `恢复 ${item.restoredOdCount} 组 OD` : `FR +${Number(item.frGainPct || 0).toFixed(1)}%` }}
-                                </span>
+                                <strong>#{{ item.rank }} {{ item.assetName }}</strong>
+                                <span class="bottleneck-impact">F -{{ Number(item.fDropPct || 0).toFixed(1) }}%</span>
                             </div>
-                            <p class="bottleneck-advice">{{ item.damageState }} · {{ item.advice }}</p>
+                            <p class="bottleneck-advice">{{ item.advice }}</p>
                         </article>
                     </div>
-                    <p v-else class="empty-tip">完成评估后输出单设施抢修收益排序与关键瓶颈建议。</p>
+                    <p v-else class="empty-tip">正在计算全网 N-1 关键桥隧排序…</p>
                 </section>
             </aside>
         </main>
@@ -863,7 +1049,7 @@ onBeforeUnmount(() => stopPlayback());
                     <label class="field-label">任务名称
                         <input v-model="saveDialog.name" placeholder="例如：主城跨江强震情景-3队韧性评估" @keyup.enter="confirmSave" />
                     </label>
-                    <p class="panel-hint">保存后将写入分析任务库并同步更新全平台区县与市级韧性指标；试算草稿不会自动覆盖首页数据。</p>
+                    <p class="panel-hint">保存后将写入分析任务库并同步更新首页大屏区县与市级韧性雷达图；试算草稿不会覆盖首页数据。</p>
                     <div class="save-task-actions">
                         <button type="button" class="secondary-run-button" :disabled="saveDialog.saving" @click="saveDialog.open = false">取消</button>
                         <button type="button" class="primary-run-button" :disabled="saveDialog.saving || !saveDialog.name?.trim()" @click="confirmSave">

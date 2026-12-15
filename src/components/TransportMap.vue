@@ -15,6 +15,7 @@ const props = defineProps({
     routes: { type: Array, default: () => [] },
     autoFitRoutes: { type: Boolean, default: true },
     routeEndpoints: { type: Array, default: () => [] },
+    emergencyPoints: { type: Array, default: () => [] },
     selectedAssetId: { type: [Number, String], default: null },
     interactiveRegions: { type: Boolean, default: true },
     defaultLayerVisibility: {
@@ -41,6 +42,7 @@ let roadLayer;
 let assetLayer;
 let routeLayer;
 let endpointLayer;
+let emergencyLayer;
 let routeSvgRenderer;
 let endpointSvgRenderer;
 let fitRouteFrame = null;
@@ -286,6 +288,28 @@ function renderEpicenter() {
         .bindTooltip(String(center.label || '灾害源'), { direction: 'top', offset: [0, -10] });
 }
 
+function renderEmergencyPoints() {
+    if (!map) return;
+    emergencyLayer?.remove();
+    emergencyLayer = null;
+    const stations = Array.isArray(props.emergencyPoints) ? props.emergencyPoints : [];
+    if (!stations.length) return;
+    emergencyLayer = L.layerGroup().addTo(map);
+    stations.forEach((station) => {
+        if (station.latitude == null || station.longitude == null) return;
+        const label = escapeHtml(station.label || '应急救援点');
+        const icon = L.divIcon({
+            className: 'emergency-station-wrap',
+            html: `<span class="emergency-station-badge">援</span>`,
+            iconSize: [22, 22],
+            iconAnchor: [11, 11]
+        });
+        L.marker([Number(station.latitude), Number(station.longitude)], { icon, zIndexOffset: 240 })
+            .addTo(emergencyLayer)
+            .bindTooltip(`${label} · 应急救援接入点`, { direction: 'top', offset: [0, -12] });
+    });
+}
+
 onMounted(() => {
     map = L.map(element.value, { zoomControl: false, attributionControl: false, preferCanvas: true, minZoom: mapConfig.minZoom, maxZoom: mapConfig.maxZoom, zoomSnap: props.decoratedRegions ? .25 : 1 }).setView(props.center, props.zoom);
     regionSvgRenderer = props.decoratedRegions ? L.svg({ padding: .2 }) : null;
@@ -307,7 +331,7 @@ onMounted(() => {
     routeLayer = L.layerGroup().addTo(map);
     renderRouteEndpoints();
     if (props.routes.length) drawRoutes(props.routes);
-    renderRegions(); renderRoads(); renderAssets(); renderEpicenter();
+    renderRegions(); renderRoads(); renderAssets(); renderEpicenter(); renderEmergencyPoints();
     map.on('click', (event) => emit('map-click', { latitude: event.latlng.lat, longitude: event.latlng.lng }));
     map.on('zoomend moveend', refreshRegionLabels);
     map.on('resize', () => {
@@ -319,7 +343,7 @@ onMounted(() => {
     resizeObserver = new ResizeObserver(() => map?.invalidateSize({ pan: false }));
     resizeObserver.observe(element.value);
 });
-onBeforeUnmount(() => { cancelAnimationFrame(fitRouteFrame); resizeObserver?.disconnect(); map?.remove(); map = null; });
+onBeforeUnmount(() => { cancelAnimationFrame(fitRouteFrame); resizeObserver?.disconnect(); emergencyLayer?.remove(); map?.remove(); map = null; });
 watch(() => props.regions, renderRegions, { deep: true });
 watch(() => props.regionDetails, renderRegions, { deep: true });
 watch(() => props.showRegionLabels, renderRegions);
@@ -328,6 +352,7 @@ watch(() => [props.roads, props.roadResults], renderRoads, { deep: true });
 watch(() => props.assets, renderAssets, { deep: true });
 watch(() => props.selectedAssetId, renderAssets, { deep: true });
 watch(() => props.epicenter, renderEpicenter, { deep: true });
+watch(() => props.emergencyPoints, renderEmergencyPoints, { deep: true });
 watch(() => props.routes, (paths) => drawRoutes(paths), { deep: true });
 watch(() => props.routeEndpoints, renderRouteEndpoints, { deep: true });
 watch(() => props.pickMode, (mode) => {
