@@ -13,6 +13,7 @@ const props = defineProps({
     epicenter: { type: Object, default: null },
     pickMode: { type: String, default: '' },
     routes: { type: Array, default: () => [] },
+    autoFitRoutes: { type: Boolean, default: true },
     routeEndpoints: { type: Array, default: () => [] },
     selectedAssetId: { type: [Number, String], default: null },
     interactiveRegions: { type: Boolean, default: true },
@@ -356,7 +357,7 @@ function drawRoutes(paths = []) {
         }
     });
     const points = list.flatMap((item) => item?.points || []);
-    if (points.length) {
+    if (props.autoFitRoutes && points.length) {
         fitRouteFrame = requestAnimationFrame(() => {
             if (!map) return;
             map.invalidateSize({ pan: false });

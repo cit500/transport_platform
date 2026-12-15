@@ -903,8 +903,8 @@
 }
 
 .cm-screen-stage .resilience-bottom-panel {
-    height: 158px;
-    min-height: 150px;
+    height: auto;
+    min-height: 224px;
     flex: none;
 }
 

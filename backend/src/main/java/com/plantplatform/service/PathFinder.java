@@ -11,7 +11,14 @@ public final class PathFinder {
 
     public static Result solve(Map<Long, List<Step>> adjacency, long origin, long destination,
                                Set<Long> disabledEdges) {
+        return solve(adjacency, origin, destination, disabledEdges, Map.of());
+    }
+
+    public static Result solve(Map<Long, List<Step>> adjacency, long origin, long destination,
+                               Set<Long> disabledEdges, Map<Long, Double> edgeMultipliers) {
         if (origin == destination) return new Result(true, List.of(), 0);
+        Set<Long> disabled = disabledEdges == null ? Set.of() : disabledEdges;
+        Map<Long, Double> multipliers = edgeMultipliers == null ? Map.of() : edgeMultipliers;
         Map<Long, Double> distance = new HashMap<>();
         Map<Long, Step> previous = new HashMap<>();
         PriorityQueue<Candidate> queue = new PriorityQueue<>(Comparator.comparingDouble(Candidate::distance)
@@ -23,8 +30,10 @@ public final class PathFinder {
             if (current.distance() > distance.getOrDefault(current.node(), Double.POSITIVE_INFINITY)) continue;
             if (current.node() == destination) break;
             for (Step step : adjacency.getOrDefault(current.node(), List.of())) {
-                if (disabledEdges.contains(step.edgeId())) continue;
-                double next = current.distance() + step.lengthM();
+                if (disabled.contains(step.edgeId())) continue;
+                double multiplier = multipliers.getOrDefault(step.edgeId(), 1.0);
+                if (!Double.isFinite(multiplier) || multiplier <= 0) continue;
+                double next = current.distance() + step.lengthM() * multiplier;
                 if (next < distance.getOrDefault(step.to(), Double.POSITIVE_INFINITY)) {
                     distance.put(step.to(), next);
                     previous.put(step.to(), step);
