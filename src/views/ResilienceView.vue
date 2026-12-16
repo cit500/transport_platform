@@ -198,6 +198,18 @@ const emergencyStations = computed(() => result.value?.emergencyStations || boot
 const criticalRanking = computed(() => result.value?.criticalAssets || bootstrap.criticalAssets || []);
 const baselineSummary = computed(() => result.value?.baseline || bootstrap.baseline || {});
 
+const PASS_TEXT = {
+    PASS: '可通行',
+    CONDITIONAL: '抢通限行',
+    BLOCKED: '禁止通行'
+};
+
+const networkRoadStyle = computed(() => ({
+    color: base.value === 'satellite' ? '#22c55e' : '#15803d',
+    weight: base.value === 'satellite' ? 2.4 : 2.6,
+    opacity: roadViewMode.value === 'corridors' ? 0.52 : 0.88
+}));
+
 const currentAssets = computed(() => {
     if (!result.value) {
         return (bootstrap.assets || []).map((a) => ({
@@ -212,6 +224,7 @@ const currentAssets = computed(() => {
             ...a,
             id: a.assetId,
             status: 'PASS',
+            statusLabel: PASS_TEXT.PASS,
             currentDsIndex: 0,
             stageLabel: '正常基准'
         }));
@@ -243,10 +256,12 @@ const currentAssets = computed(() => {
             }
         }
         const status = effectiveDs >= 3 ? 'BLOCKED' : effectiveDs === 2 ? 'CONDITIONAL' : 'PASS';
+        const statusLabel = status === 'CONDITIONAL' && ds < 3 ? '降效限行' : PASS_TEXT[status];
         return {
             ...a,
             id: a.assetId,
             status,
+            statusLabel,
             repaired: ds > 0 && effectiveDs === 0,
             emergencyOpened: ds >= 3 && effectiveDs === 2,
             currentDsIndex: effectiveDs,
@@ -278,36 +293,44 @@ const mapRoadOverlays = computed(() => {
     if (!result.value) return [];
     const geometries = result.value.edgeGeometries || {};
 
-    // 通行状态视角：正常实绿、抢通虚红、阻断实红
-    if (networkState.value === 'normal' || roadViewMode.value === 'status') {
-        const styleMap = {
-            PASS: { color: '#16a34a', weight: 4.5, opacity: 0.92 },
-            CONDITIONAL: { color: '#ef4444', weight: 5.0, opacity: 0.95, dashArray: '8 6' },
-            BLOCKED: { color: '#dc2626', weight: 5.8, opacity: 0.96 }
-        };
-        return Array.from(currentRoadStateById.value.values())
-            .filter((r) => Array.isArray(r.points) && r.points.length >= 2)
-            .map((r) => ({
-                points: r.points,
-                style: styleMap[r.status] || styleMap.PASS
-            }));
+    const styleMap = {
+        PASS: { color: '#16a34a', weight: 4.5, opacity: 0.92 },
+        CONDITIONAL: { color: '#ef4444', weight: 5.0, opacity: 0.96, dashArray: '8 6' },
+        BLOCKED: { color: '#dc2626', weight: 5.8, opacity: 0.98 }
+    };
+    const statusOverlays = Array.from(currentRoadStateById.value.values())
+        .filter((r) => Array.isArray(r.points) && r.points.length >= 2)
+        .map((r) => ({
+            status: r.status,
+            points: r.points,
+            style: styleMap[r.status] || styleMap.PASS
+        }));
+
+    // 通行状态视角：仅展示桥隧关联路段的红/虚红/实绿通行状态（叠加在全量绿色高速快速路网之上）
+    if (networkState.value === 'normal' || roadViewMode.value !== 'corridors') {
+        return statusOverlays;
     }
 
-    // 绕行路线视角：绕行路线为绿色虚线，中断为实红线
+    // 绕行路线视角：在原通行状态之上叠加高对比度绿色虚线绕行路线，同时保留受损/中断桥隧线段在最顶层可见
     const dayKey = snapDayKey(Number(activeDay.value || 0), true);
     const snap = result.value.corridorOverlaysByDay?.[dayKey] || {};
-    const overlays = [];
+    const overlays = statusOverlays.filter((o) => o.status === 'PASS');
+
     for (const eid of snap.detourEdgeIds || []) {
         const pts = geometries[String(eid)];
         if (Array.isArray(pts) && pts.length >= 2) {
-            overlays.push({ points: pts, style: { color: '#16a34a', weight: 4.8, opacity: 0.92, dashArray: '8 6' } });
+            overlays.push({ points: pts, style: { color: '#031522', weight: 7.2, opacity: 0.84 } });
+            overlays.push({ points: pts, style: { color: '#22c55e', weight: 4.4, opacity: 0.98, dashArray: '9 6' } });
         }
     }
     for (const eid of snap.blockedEdgeIds || []) {
         const pts = geometries[String(eid)];
         if (Array.isArray(pts) && pts.length >= 2) {
-            overlays.push({ points: pts, style: { color: '#dc2626', weight: 5.8, opacity: 0.96 } });
+            overlays.push({ points: pts, style: styleMap.BLOCKED });
         }
+    }
+    for (const o of statusOverlays) {
+        if (o.status !== 'PASS') overlays.push(o);
     }
     return overlays;
 });
@@ -575,7 +598,7 @@ onMounted(async () => {
             form.priority = data.defaults.priority ?? 'criticality_first';
             if (data.defaults.scenarioId) form.scenarioKey = `demo:${data.defaults.scenarioId}`;
         }
-        await platform.loadMap('regions');
+        await Promise.all([platform.loadMap('regions'), platform.loadMap('roads')]);
         addLog(`基准就绪：${bootstrap.network?.odCount ?? 0} 组 OD · ${bootstrap.network?.assetCount ?? 0} 座桥隧 · ${bootstrap.network?.emergencyStationCount ?? 0} 处应急接入点。`);
     } catch (e) {
         ui.toast('路网韧性评估后台尚未连接');
@@ -688,18 +711,18 @@ onBeforeUnmount(() => stopPlayback());
 
             <!-- 中栏：地图 + 双排切换 + 回放条 + 4 页签底栏 -->
             <section class="heavy-column heavy-center-column">
-                <section class="heavy-map-panel resilience-map-panel">
+                <section class="heavy-map-panel resilience-map-panel" :class="{ 'is-electronic-base': base === 'electronic' }">
                     <TransportMap ref="mapRef"
                                   :regions="mapData.regions"
                                   :roads="mapData.roads"
-                                  :road-results="currentRoadResults"
+                                  :default-road-style="networkRoadStyle"
                                   :routes="mapRoadOverlays"
                                   :auto-fit-routes="false"
                                   :assets="currentAssets"
                                   :emergency-points="emergencyStations"
                                   :selected-asset-id="selectedAssetId"
                                   :default-base="base"
-                                  :default-layer-visibility="{ regions: false, roads: false, assets: true }"
+                                  :default-layer-visibility="{ regions: false, roads: true, assets: true }"
                                   :center="[29.65, 106.85]"
                                   :zoom="9"
                                   @asset-click="focusAsset($event, curveMode === 'asset')"
@@ -740,15 +763,10 @@ onBeforeUnmount(() => stopPlayback());
 
                     <div class="cm-map-bottom-center">
                         <div class="resilience-legend-inline">
-                            <template v-if="roadViewMode === 'corridors'">
-                                <span><i class="l-detour-green"></i>绕行路线</span>
-                                <span><i class="l-blocked-red"></i>中断通道</span>
-                            </template>
-                            <template v-else>
-                                <span><i class="l-normal-green"></i>正常</span>
-                                <span><i class="l-emerg-red"></i>抢通(虚红)</span>
-                                <span><i class="l-blocked-red"></i>阻断(实红)</span>
-                            </template>
+                            <span><i class="l-normal-green"></i>正常</span>
+                            <span><i class="l-emerg-red"></i>抢通(虚红)</span>
+                            <span><i class="l-blocked-red"></i>阻断(实红)</span>
+                            <span v-if="roadViewMode === 'corridors'"><i class="l-detour-green"></i>绕行路线</span>
                             <span><i class="l-station">援</i>应急点</span>
                         </div>
                     </div>

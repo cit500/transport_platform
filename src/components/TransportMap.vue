@@ -10,6 +10,8 @@ const props = defineProps({
     roads: Object,
     assets: { type: Array, default: () => [] },
     roadResults: { type: Array, default: () => [] },
+    defaultRoadStyle: { type: Object, default: null },
+    roadStatusStyles: { type: Object, default: null },
     epicenter: { type: Object, default: null },
     pickMode: { type: String, default: '' },
     routes: { type: Array, default: () => [] },
@@ -212,12 +214,21 @@ function renderRoads() {
     // 有结果行的路走状态色标（任务数据层），无结果的路用中性蓝灰低透明度
     // （表示"存在但无信息"），不与行政边界（灰白虚线）和灾害源高亮抢视觉。
     // 后续韧性模块若需连续指标/关键性排名着色，在 row 分支里扩展映射即可。
+    const fallbackStyle = { color: '#8fb4cf', weight: 1.6, opacity: 0.58, interactive: false, ...(props.defaultRoadStyle || {}) };
+    const defaultStatusStyles = {
+        BLOCKED: { color: '#ff5669', weight: 2.8, opacity: 0.9, interactive: false },
+        CONDITIONAL: { color: '#efd253', weight: 2.8, opacity: 0.9, interactive: false },
+        REDUCED: { color: '#ff9748', weight: 2.8, opacity: 0.9, interactive: false },
+        PASS: { color: '#35da87', weight: 2.8, opacity: 0.9, interactive: false }
+    };
     roadLayer = L.geoJSON(props.roads, {
         style(feature) {
             const row = resultMap.get(Number(feature.properties?.id));
+            if (!row) return fallbackStyle;
             const status = row?.status || row?.passabilityStatus;
-            const colors = { BLOCKED: '#ff5669', CONDITIONAL: '#efd253', REDUCED: '#ff9748', PASS: '#35da87' };
-            return { color: colors[status] || '#8fb4cf', weight: row ? 2.8 : 1.6, opacity: row ? .9 : .58, interactive: false };
+            const custom = props.roadStatusStyles?.[status];
+            if (custom) return { weight: 2.8, opacity: 0.92, interactive: false, ...custom };
+            return defaultStatusStyles[status] || { ...fallbackStyle, weight: 2.8, opacity: 0.9 };
         }
     });
     if (layerVisibility.roads) roadLayer.addTo(map);
@@ -348,7 +359,7 @@ watch(() => props.regions, renderRegions, { deep: true });
 watch(() => props.regionDetails, renderRegions, { deep: true });
 watch(() => props.showRegionLabels, renderRegions);
 watch(() => [props.outlineRegions, props.regionIndicator], renderRegions);
-watch(() => [props.roads, props.roadResults], renderRoads, { deep: true });
+watch(() => [props.roads, props.roadResults, props.defaultRoadStyle, props.roadStatusStyles], renderRoads, { deep: true });
 watch(() => props.assets, renderAssets, { deep: true });
 watch(() => props.selectedAssetId, renderAssets, { deep: true });
 watch(() => props.epicenter, renderEpicenter, { deep: true });

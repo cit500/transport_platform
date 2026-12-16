@@ -309,6 +309,56 @@
     box-shadow: 0 0 12px rgba(16, 185, 129, 0.78);
 }
 
+/* 电子底图轻量退色，使平台实绿/红高速快速路网清晰突出 */
+.resilience-map-panel.is-electronic-base .leaflet-tile-pane {
+    filter: saturate(0.45) brightness(0.95) contrast(1.04);
+}
+
+/* 独立引入重车同款牵引虚线浮标，确保直达 /resilience 时也可直接显示 */
+.resilience-map-panel .heavy-callout-tooltip {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin-top: 0 !important;
+    pointer-events: none;
+}
+.resilience-map-panel .leaflet-tooltip-top.heavy-callout-tooltip::before { display: none !important; }
+.resilience-map-panel .heavy-callout-tooltip::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    transform: translateX(-50%);
+    width: 0;
+    border-left: 1.5px dashed rgba(110, 238, 255, 0.86);
+    pointer-events: none;
+    filter: drop-shadow(0 0 3px rgba(45, 230, 255, 0.55));
+}
+.resilience-map-panel .heavy-callout-tooltip.stem-0::after { height: 28px; }
+.resilience-map-panel .heavy-callout-tooltip.stem-1::after { height: 52px; }
+.resilience-map-panel .heavy-callout-tooltip.stem-2::after { height: 76px; }
+.resilience-map-panel .heavy-callout-bubble {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(110, 238, 255, 0.72);
+    background: linear-gradient(125deg, rgba(4, 92, 134, 0.88), rgba(2, 30, 62, 0.94));
+    box-shadow: inset 0 0 10px rgba(55, 181, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(8px);
+    white-space: nowrap;
+}
+.resilience-map-panel .heavy-callout-bubble.status-PASS { border-color: rgba(53, 218, 135, 0.78); }
+.resilience-map-panel .heavy-callout-bubble.status-CONDITIONAL { border-color: rgba(239, 68, 68, 0.82); border-style: dashed; }
+.resilience-map-panel .heavy-callout-bubble.status-BLOCKED { border-color: rgba(255, 107, 122, 0.86); }
+.resilience-map-panel .heavy-callout-name { color: #f0fbff; font-size: 12px; font-weight: 500; }
+.resilience-map-panel .heavy-callout-status { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; }
+.resilience-map-panel .heavy-callout-bubble.status-PASS .heavy-callout-status { color: #35da87; background: rgba(53, 218, 135, 0.16); }
+.resilience-map-panel .heavy-callout-bubble.status-CONDITIONAL .heavy-callout-status { color: #ff8a8a; background: rgba(239, 68, 68, 0.22); }
+.resilience-map-panel .heavy-callout-bubble.status-BLOCKED .heavy-callout-status { color: #ff6b7a; background: rgba(255, 107, 122, 0.2); }
+
 /* 浮卡避开顶部两排切换条，底图图例避开左下角底图切换 */
 .resilience-map-panel .map-asset-card {
     top: 96px !important;
@@ -316,7 +366,7 @@
     width: 356px !important;
 }
 .resilience-map-panel .cm-map-bottom-center {
-    left: 54% !important;
+    left: 55% !important;
 }
 
 /* 中栏顶部双排切换条 */
